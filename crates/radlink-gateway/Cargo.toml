@@ -9,6 +9,7 @@ radlink-config = { workspace = true }
 radlink-ptt = { workspace = true }
 radlink-bridge = { workspace = true }
 radlink-audio = { workspace = true }
+radlink-diag = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

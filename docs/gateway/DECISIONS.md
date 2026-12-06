@@ -75,3 +75,9 @@ References for the DCS code word: [Rebuilt From the Air, Part 3 (GopherTrunk)](h
 The gateway polls audio devices once per second and feeds `SelectionTracker`. Losing or ambiguating a radio's input or output releases its PTT immediately and marks it Disconnected. TX is refused (409) unless both devices of the radio are present and stable for 2 s. Reconnecting returns the radio to Idle and never asserts PTT. A failed enumeration is treated as "no devices" (fail-safe). Events appear in `/api/status` as `audio_events`.
 
 Unverified: behaviour with real USB soundcards (see the ALSA multiple-PCM ambiguity in HARDWARE-VERIFICATION.md). With the placeholder selectors in the example config, TX stays denied until real selectors match.
+
+## Persistent audit (2026-12-07)
+
+PTT and audio events are persisted by an `AuditSink` (append-only JSON lines, default `audit/gateway-audit.jsonl`, override with `--audit-file`; the file must be writable at startup or the gateway refuses to start). Each record carries a UTC timestamp derived from the process start time plus elapsed monotonic time, so it can drift from wall clock if the system clock is stepped. If a write fails, PTT release keeps working but new TX is refused (503) until a later write succeeds; missed entries are then written. `/api/status` reports `audit_persisted`.
+
+Not done: PostgreSQL sink (needs your approval and a dedicated database/role), log rotation, tamper protection (the file is plain append-only, not signed).

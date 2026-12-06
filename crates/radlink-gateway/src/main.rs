@@ -30,6 +30,9 @@ use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod audit_sink;
+use audit_sink::{AuditRecord, AuditSink, JsonlFileSink};
+
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
 const MIN_TOKEN_LEN: usize = 16;
@@ -45,6 +48,25 @@ struct Core {
     require_audio: bool,
     /// Human-readable audio events, newest last (bounded).
     audio_log: Vec<String>,
+    sink: Option<Box<dyn AuditSink>>,
+    /// Number of fleet audit entries already persisted.
+    persisted: usize,
+    /// Audio events not yet persisted.
+    pending_audio: Vec<(Instant, String)>,
+    /// False after a failed write; new TX is refused until a flush succeeds.
+    audit_ok: bool,
+    /// Wall-clock UTC seconds at `started`, to timestamp monotonic events.
+    start_wall_secs: u64,
+    started: Instant,
+}
+
+fn event_text(e: &AuditEvent) -> String {
+    match e {
+        AuditEvent::Asserted { operator } => format!("TX by {operator}"),
+        AuditEvent::Released(r) => format!("released ({r:?})"),
+        AuditEvent::Denied(d) => format!("denied ({d:?})"),
+        AuditEvent::Fault(m) => format!("fault: {m}"),
+    }
 }
 
 impl Core {
@@ -83,6 +105,15 @@ impl Core {
             tracker: SelectionTracker::new(AUDIO_STABLE, selectors),
             require_audio: false,
             audio_log: Vec::new(),
+            sink: None,
+            persisted: 0,
+            pending_audio: Vec::new(),
+            audit_ok: true,
+            start_wall_secs: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            started: Instant::now(),
         })
     }
 
@@ -113,6 +144,7 @@ impl Core {
                     }
                 }
             }
+            self.pending_audio.push((now, text.clone()));
             self.audio_log.push(text);
             if self.audio_log.len() > 200 {
                 self.audio_log.remove(0);
@@ -124,6 +156,43 @@ impl Core {
     fn tick(&mut self, now: Instant) {
         self.fleet.tick(now);
         self.bridge.sync(&self.fleet);
+        self.flush_audit();
+    }
+
+    fn ts(&self, at: Instant) -> String {
+        let secs = self.start_wall_secs + at.saturating_duration_since(self.started).as_secs();
+        radlink_diag::format_utc(secs)
+    }
+
+    /// Persists new audit entries. On failure nothing is marked persisted and TX is refused
+    /// until a later flush succeeds.
+    fn flush_audit(&mut self) {
+        if self.sink.is_none() {
+            return;
+        }
+        let mut records: Vec<AuditRecord> = self.fleet.audit()[self.persisted..]
+            .iter()
+            .map(|e| AuditRecord { ts: self.ts(e.at), radio: Some(e.radio.0), event: event_text(&e.event) })
+            .collect();
+        let fleet_n = records.len();
+        records.extend(self.pending_audio.iter().map(|(at, t)| AuditRecord { ts: self.ts(*at), radio: None, event: t.clone() }));
+        if records.is_empty() && self.audit_ok {
+            return;
+        }
+        let result = self.sink.as_mut().expect("checked").write(&records);
+        match result {
+            Ok(()) => {
+                self.persisted += fleet_n;
+                self.pending_audio.clear();
+                self.audit_ok = true;
+            }
+            Err(e) => {
+                if self.audit_ok {
+                    eprintln!("audit write failed: {e}; refusing new TX until it recovers");
+                }
+                self.audit_ok = false;
+            }
+        }
     }
 }
 
@@ -259,6 +328,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         "bridge_mode": app.config.bridge_mode,
         "interlock": app.config.interlock,
         "radios": radios,
+        "audit_persisted": core.sink.is_some() && core.audit_ok,
         "audio_events": core.audio_log.iter().rev().take(20).collect::<Vec<_>>(),
     })))
 }
@@ -271,12 +341,7 @@ async fn audit(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         .audit()
         .iter()
         .map(|e| {
-            let event = match &e.event {
-                AuditEvent::Asserted { operator } => format!("TX by {operator}"),
-                AuditEvent::Released(r) => format!("released ({r:?})"),
-                AuditEvent::Denied(d) => format!("denied ({d:?})"),
-                AuditEvent::Fault(m) => format!("fault: {m}"),
-            };
+            let event = event_text(&e.event);
             json!({ "t_ms": e.at.saturating_duration_since(app.started).as_millis() as u64, "radio": e.radio.0, "event": event })
         })
         .collect();
@@ -330,10 +395,16 @@ struct RadioReq {
 async fn tx_request(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<RadioReq>) -> ApiResult {
     let auth = control_auth(&app, &headers)?;
     let mut core = lock(&app.core);
+    core.flush_audit();
+    if core.sink.is_some() && !core.audit_ok {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "denied: audit log cannot be written".into()));
+    }
     if core.require_audio && !core.audio_ready(req.radio) {
         return Err(ApiError(StatusCode::CONFLICT, "denied: audio devices for this radio are not present".into()));
     }
-    match core.fleet.request_tx(RadioId(req.radio), Instant::now(), &auth) {
+    let result = core.fleet.request_tx(RadioId(req.radio), Instant::now(), &auth);
+    core.flush_audit();
+    match result {
         Ok(()) => Ok(Json(json!({ "ok": true, "backend": "simulated" }))),
         Err(d) => Err(ApiError(StatusCode::CONFLICT, format!("denied: {d:?}"))),
     }
@@ -341,13 +412,21 @@ async fn tx_request(State(app): State<AppState>, headers: HeaderMap, Json(req): 
 
 async fn tx_release(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<RadioReq>) -> ApiResult {
     control_auth(&app, &headers)?;
-    lock(&app.core).fleet.release(RadioId(req.radio), Instant::now(), ReleaseReason::Requested);
+    {
+        let mut core = lock(&app.core);
+        core.fleet.release(RadioId(req.radio), Instant::now(), ReleaseReason::Requested);
+        core.flush_audit();
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
 async fn tx_emergency(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     control_auth(&app, &headers)?;
-    lock(&app.core).fleet.emergency_release_all(Instant::now());
+    {
+        let mut core = lock(&app.core);
+        core.fleet.emergency_release_all(Instant::now());
+        core.flush_audit();
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -437,6 +516,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let app = build_state(cfg)?;
     let core = app.core.clone();
+    let audit_path = arg("--audit-file", "audit/gateway-audit.jsonl");
+    lock(&core).sink = Some(Box::new(
+        JsonlFileSink::open(std::path::Path::new(&audit_path)).map_err(|e| format!("cannot open audit file {audit_path}: {e}"))?,
+    ));
 
     // The PTT watchdog runs independently of HTTP requests.
     let wd = core.clone();
@@ -470,7 +553,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })
         .await?;
     // Shutdown always releases every PTT.
-    lock(&core).fleet.shutdown(Instant::now());
+    {
+        let mut c = lock(&core);
+        c.fleet.shutdown(Instant::now());
+        c.flush_audit();
+    }
     Ok(())
 }
 
@@ -567,6 +654,30 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         let (_, st) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;
         assert!(st["audio_events"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().contains("lost")));
+    }
+
+    #[tokio::test]
+    async fn audit_is_persisted_and_failure_blocks_new_tx() {
+        let app = app_with(|_| {});
+        let sink = audit_sink::tests::MemSink::default();
+        lock(&app.core).sink = Some(Box::new(sink.clone()));
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("alice"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(sink.rows.lock().unwrap().iter().any(|r| r == "TX by alice"));
+        // Disk failure: release still works, new TX is refused.
+        *sink.fail.lock().unwrap() = true;
+        let (s, _) = call(&app, "POST", "/api/tx/release", Some(OPER), Some("alice"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!lock(&app.core).fleet.is_tx(RadioId(1)));
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("alice"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        // Recovery persists the missed entries, then TX works again.
+        *sink.fail.lock().unwrap() = false;
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("alice"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::OK);
+        let rows = sink.rows.lock().unwrap().clone();
+        assert!(rows.iter().any(|r| r.contains("released")), "{rows:?}");
+        assert_eq!(rows.iter().filter(|r| *r == "TX by alice").count(), 2);
     }
 
     #[tokio::test]

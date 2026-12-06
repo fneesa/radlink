@@ -4444,6 +4444,7 @@ dependencies = [
  "radlink-audio",
  "radlink-bridge",
  "radlink-config",
+ "radlink-diag",
  "radlink-ptt",
  "serde",
  "serde_json",
