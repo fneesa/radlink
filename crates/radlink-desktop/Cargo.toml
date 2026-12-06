@@ -1,0 +1,12 @@
+[package]
+name = "radlink-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+radlink-domain = { workspace = true }
+radlink-core = { workspace = true }
+radlink-compat = { workspace = true }
+radlink-monitor = { workspace = true }
+gpui = "0.2.2"

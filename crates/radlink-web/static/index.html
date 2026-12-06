@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RADLINK — Deteksi Kabel HT</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>RADLINK</h1>
+    <span id="mode" class="pill">—</span>
+    <span id="conn" class="pill muted">Menghubungkan…</span>
+  </header>
+
+  <main>
+    <section class="card" id="source-card">
+      <h2>Sumber perangkat</h2>
+      <p id="source-message">Memuat status…</p>
+    </section>
+
+    <section id="devices" aria-live="polite">
+      <div class="card empty" id="empty">
+        <p class="big">Menunggu perangkat</p>
+        <p>Colok kabel USB ke komputer. Tidak perlu menekan tombol pada HT.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Aktivitas terakhir</h2>
+      <ol id="log" class="log"></ol>
+    </section>
+
+    <p class="note">
+      Status "kabel kemungkinan" hanya berdasarkan VID/PID chipset dan belum memastikan
+      model kabel. Identifikasi radio belum tersedia pada rilis ini.
+    </p>
+  </main>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

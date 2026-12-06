@@ -1,0 +1,10 @@
+[package]
+name = "radlink-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+radlink-domain = { workspace = true }
+serde = { workspace = true }
+toml = "0.8"

@@ -1,0 +1,6 @@
+# Manifest database kompatibilitas RADLINK (lihat docs/02 §6).
+schema_version = 1
+data_version = "0.1.0"
+released_on = "2026-12-06"
+source_summary = "Entri awal berasal dari VID/PID chipset umum yang belum diverifikasi terhadap perangkat nyata."
+changelog = ["0.1.0: entri chipset awal, status experimental."]
