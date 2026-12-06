@@ -8,6 +8,8 @@ members = [
     "crates/radlink-compat",
     "crates/radlink-diag",
     "crates/radlink-core",
+    "crates/radlink-tone",
+    "crates/radlink-adapters",
 ]
 
 [workspace.package]

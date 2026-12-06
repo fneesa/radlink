@@ -34,7 +34,9 @@ Tahap pertama hanya membuktikan fondasi deteksi USB/port/kabel. Aplikasi **belum
 - Dashboard dengan status bertahap dan log diagnostik.
 - Uji otomatis connect/disconnect.
 
-### Tahap 2 (rancangan, belum dikerjakan)
+### Tahap 2 (sebagian: kerangka + AutoTone; tanpa protokol radio nyata)
+Status: `radlink-adapters` (penjaga probe/baca/tulis, diuji dengan mock sintetis) dan `radlink-tone` (Sync Mode A, tabel perlu diverifikasi per model) sudah ada. Adapter protokol nyata, identifikasi, baca, dan tulis BELUM ada: butuh dokumentasi resmi dan radio uji. Framework UI desktop kini GPUI (menggantikan rekomendasi Tauri di docs/01 §7 dan D-07).
+
 - Registri protokol dan adapter per keluarga protokol.
 - Identifikasi radio aman, pembacaan, editor, validasi, penulisan, read-back.
 - AutoTone Sync Mode A (normalisasi CTCSS/DCS dari data konfigurasi).
