@@ -32,6 +32,10 @@ RADLINK has two product lines that share one workspace and one flow:
 
 <div align="center">
 
+![Programming web UI (demo mode)](docs/images/programming-web.png)
+
+*Programming web UI in demo mode with a simulated CH340 cable. The status honestly says the cable is only "possibly" detected and the radio step is not available yet.*
+
 ![Gateway dashboard (simulated backend)](docs/images/gateway-dashboard.png)
 
 *Gateway dashboard running against the simulated backend. Audio shows "missing" because the example config uses placeholder soundcard selectors, so TX stays denied.*
