@@ -81,3 +81,7 @@ Unverified: behaviour with real USB soundcards (see the ALSA multiple-PCM ambigu
 PTT and audio events are persisted by an `AuditSink` (append-only JSON lines, default `audit/gateway-audit.jsonl`, override with `--audit-file`; the file must be writable at startup or the gateway refuses to start). Each record carries a UTC timestamp derived from the process start time plus elapsed monotonic time, so it can drift from wall clock if the system clock is stepped. If a write fails, PTT release keeps working but new TX is refused (503) until a later write succeeds; missed entries are then written. `/api/status` reports `audit_persisted`.
 
 Not done: PostgreSQL sink (needs your approval and a dedicated database/role), log rotation, tamper protection (the file is plain append-only, not signed).
+
+## Configuration import (2026-12-07)
+
+`POST /api/config/validate` (admin only, rate limited, 64 KiB max, body `{"toml": "..."}`) checks a candidate configuration and reports schema/semantic issues plus things this build refuses to run (controlled_bridge, any physical PTT method). It never applies anything (`applied: false` always): the running configuration changes only by editing the file and restarting. Live reload is deliberately not implemented because changing PTT-related settings under a running transmitter is a safety risk.

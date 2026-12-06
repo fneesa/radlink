@@ -387,6 +387,49 @@ async fn config_export(State(app): State<AppState>, headers: HeaderMap) -> ApiRe
     Ok(Json(serde_json::to_value(&*app.config).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?))
 }
 
+/// Things this build cannot run even though the config is valid.
+fn gateway_refusals(cfg: &GatewayConfig) -> Vec<String> {
+    let mut v = Vec::new();
+    if cfg.bridge_mode == BridgeMode::ControlledBridge {
+        v.push("controlled_bridge refused: no physical PTT adapter exists yet (simulation only)".to_string());
+    }
+    if cfg.radios.iter().any(|r| r.ptt != PttMethod::Unverified) {
+        v.push("a physical PTT method was chosen but no physical adapter exists yet".to_string());
+    }
+    v
+}
+
+#[derive(Deserialize)]
+struct ValidateReq {
+    toml: String,
+}
+
+/// Dry-run check of a candidate configuration. It NEVER applies anything: the running
+/// configuration only changes by editing the file and restarting the gateway.
+async fn config_validate(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<ValidateReq>) -> ApiResult {
+    authorize(&app, &headers, Role::Admin)?;
+    if !lock(&app.limiter).allow(Instant::now()) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many requests".into()));
+    }
+    if req.toml.len() > 64 * 1024 {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "configuration is larger than 64 KiB".into()));
+    }
+    let body = match radlink_config::parse(&req.toml) {
+        Ok(cfg) => {
+            let refusals = gateway_refusals(&cfg);
+            json!({ "valid": refusals.is_empty(), "issues": [], "gateway_refusals": refusals, "applied": false })
+        }
+        Err(radlink_config::ConfigError::Parse(m)) => {
+            json!({ "valid": false, "issues": [{ "path": "", "message": m }], "gateway_refusals": [], "applied": false })
+        }
+        Err(radlink_config::ConfigError::Invalid(issues)) => {
+            let list: Vec<Value> = issues.iter().map(|i| json!({ "path": i.path, "message": i.message })).collect();
+            json!({ "valid": false, "issues": list, "gateway_refusals": [], "applied": false })
+        }
+    };
+    Ok(Json(body))
+}
+
 #[derive(Deserialize)]
 struct RadioReq {
     radio: u8,
@@ -463,6 +506,7 @@ fn router(app: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/audit", get(audit))
         .route("/api/config", get(config_export))
+        .route("/api/config/validate", post(config_validate))
         .route("/api/audio/devices", get(audio_devices))
         .route("/api/tx/request", post(tx_request))
         .route("/api/tx/release", post(tx_release))
@@ -481,8 +525,8 @@ fn read_token(name: &str) -> Result<String, String> {
 
 fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
     // Any PTT method other than unverified has no real adapter yet.
-    if cfg.radios.iter().any(|r| r.ptt != PttMethod::Unverified) {
-        return Err("a physical PTT method was chosen but no physical adapter exists yet".into());
+    if let Some(first) = gateway_refusals(&cfg).into_iter().next() {
+        return Err(first);
     }
     let tokens = Tokens { admin: read_token(&cfg.auth.admin_token_env)?, operator: read_token(&cfg.auth.operator_token_env)? };
     let mut core = Core::from_config(&cfg)?;
@@ -741,6 +785,34 @@ mod tests {
         } else {
             assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
         }
+    }
+
+    #[tokio::test]
+    async fn config_validate_is_admin_only_dry_run() {
+        let app = app_with(|_| {});
+        let good = include_str!("../../../configs/gateway.example.toml");
+        let body = |t: &str| Some(json!({ "toml": t }));
+        assert_eq!(call(&app, "POST", "/api/config/validate", Some(OPER), None, body(good)).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, "POST", "/api/config/validate", None, None, body(good)).await.0, StatusCode::UNAUTHORIZED);
+        let (s, v) = call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(good)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["valid"], true);
+        assert_eq!(v["applied"], false);
+        // Syntax error and semantic error are reported, not applied.
+        let (_, v) = call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body("not = [toml")).await;
+        assert_eq!(v["valid"], false);
+        let dup = good.replace("id = 2", "id = 1");
+        let (_, v) = call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&dup)).await;
+        assert_eq!(v["valid"], false);
+        assert!(!v["issues"].as_array().unwrap().is_empty());
+        // Valid for the schema but not runnable in this build.
+        let ctl = good.replace("monitor_only", "controlled_bridge");
+        let (_, v) = call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&ctl)).await;
+        assert_eq!(v["valid"], false);
+        // The running configuration is untouched.
+        assert_eq!(lock(&app.core).fleet.state(RadioId(1)), Some(&PttState::Idle));
+        let big = "x".repeat(70 * 1024);
+        assert_eq!(call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&big)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[tokio::test]
