@@ -19,11 +19,11 @@ async function refresh() {
   $('auth').className = s.ok ? 'ok' : 'err';
   if (!s.ok) return;
   const d = s.data;
-  $('banner').textContent = 'Backend: ' + d.backend + ' — no real radio and no RF transmission. Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + d.interlock;
+  $('banner').textContent = 'Backend: ' + d.backend + ' — no real radio and no RF transmission. Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + (d.interlock && d.interlock.mode ? d.interlock.mode : JSON.stringify(d.interlock));
   const tb = $('radios'); tb.replaceChildren();
   for (const r of d.radios) {
     const tr = el('tr');
-    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, r.ptt]) tr.append(el('td', String(v)));
+    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, r.audio_ready ? 'ready' : 'missing', r.ptt]) tr.append(el('td', String(v)));
     const td = el('td');
     const tx = el('button', 'TX'); tx.onclick = () => act('/api/tx/request', { radio: r.id });
     const rel = el('button', 'Release'); rel.onclick = () => act('/api/tx/release', { radio: r.id });

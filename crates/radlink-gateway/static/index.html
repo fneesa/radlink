@@ -17,9 +17,9 @@ button:disabled{opacity:.5}
  <input id="token" type="password" placeholder="Token (kept in this tab's session)" size="30">
  <input id="op" placeholder="Operator name" size="16">
  <button id="save">Save</button> <span id="auth" class="muted"></span></div>
-<div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Name</th><th>Band</th><th>Model</th><th>Compatibility</th><th>PTT</th><th>Control (simulated)</th></tr></thead><tbody id="radios"></tbody></table>
+<div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Name</th><th>Band</th><th>Model</th><th>Compatibility</th><th>Audio</th><th>PTT</th><th>Control (simulated)</th></tr></thead><tbody id="radios"></tbody></table>
  <p><button id="estop">Emergency release all</button></p></div>
 <div class="card"><h2>Configuration</h2><div id="cfg" class="muted"></div></div>
 <div class="card"><h2>Audit</h2><div id="audit" class="muted"></div></div>
-<div class="card muted"><h2>Not implemented yet</h2>Real audio (CPAL/ALSA), level meters, AutoTone from audio, a physical PTT adapter, PostgreSQL storage, configuration import.</div>
+<div class="card muted"><h2>Not implemented yet</h2>Audio capture and level meters, AutoTone from live audio, a physical PTT adapter, PostgreSQL storage, applying a configuration without a restart.</div>
 <script src="/app.js"></script></body></html>

@@ -30,6 +30,14 @@ RADLINK has two product lines that share one workspace and one flow:
 
 > RADLINK is **not** a PBX, SIP or VoIP product.
 
+<div align="center">
+
+![Gateway dashboard (simulated backend)](docs/images/gateway-dashboard.png)
+
+*Gateway dashboard running against the simulated backend. Audio shows "missing" because the example config uses placeholder soundcard selectors, so TX stays denied.*
+
+</div>
+
 ## 🚀 Quick start
 
 ```bash
