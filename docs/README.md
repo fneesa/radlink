@@ -1,22 +1,25 @@
 # Dokumentasi RADLINK
 
-Paket rancangan awal untuk aplikasi desktop deteksi dan pengelolaan radio HT (Windows, Rust).
+Satu repo, satu workspace, dua lini produk (keputusan G-01..G-04). Alur: radio disetel di **Programming**, lalu diarahkan ke **Gateway**.
 
-Status: **Draft rancangan — belum diverifikasi hardware. Belum ada kode produksi.**
+## Programming (setel radio; Windows + Linux via web)
+Status: Tahap 1 selesai dan terbukti hanya di build/tes; belum diuji dengan kabel/radio nyata.
 
 | Dokumen | Isi |
 |---|---|
-| [00 — PRD dan ringkasan](00-prd-ringkasan.md) | Tujuan, lingkup, requirement, metrik, fakta vs hipotesis |
-| [01 — Arsitektur dan alur deteksi](01-arsitektur-dan-alur-deteksi.md) | Diagram komponen, sequence One-Plug, state machine, workspace, evaluasi framework |
-| [02 — Skema Compatibility Database](02-skema-compatibility-database.md) | Entitas, field, aturan status, penanganan kabel |
-| [03 — Kontrak trait Rust](03-kontrak-trait.md) | Sketsa trait Device Monitor, Port, Cable, Protocol Adapter, Radio Core |
-| [04 — Rencana pengujian](04-rencana-pengujian.md) | Unit, mock, HIL, matriks hardware, kriteria lulus |
-| [05 — Risiko, asumsi, dan keputusan](05-risiko-keputusan.md) | Keputusan, pertanyaan terbuka, risiko, blocker |
+| [00 — PRD dan ringkasan](programming/00-prd-ringkasan.md) | Tujuan, lingkup, requirement, fakta vs hipotesis |
+| [01 — Arsitektur dan alur deteksi](programming/01-arsitektur-dan-alur-deteksi.md) | Komponen, sequence One-Plug, workspace (rekomendasi framework di sini sudah usang: kini GPUI) |
+| [02 — Skema Compatibility Database](programming/02-skema-compatibility-database.md) | Entitas, field, aturan status |
+| [03 — Kontrak trait Rust](programming/03-kontrak-trait.md) | Sketsa trait |
+| [04 — Rencana pengujian](programming/04-rencana-pengujian.md) | Unit, mock, HIL, kriteria lulus |
+| [05 — Risiko dan keputusan](programming/05-risiko-keputusan.md) | Keputusan, pertanyaan terbuka, risiko |
 
-Prinsip utama: **One-Plug Auto Detection tanpa tombol HT**, deteksi pasif tanpa tulis, status yang jujur per tahap, dan kompatibilitas hanya berdasarkan bukti uji.
+## Gateway (bridge VHF/UHF, base station; Linux + Windows)
+Status: Tahap 1 (logika + mock). Tidak ada integrasi hardware.
 
+| Dokumen | Isi |
+|---|---|
+| [DECISIONS](gateway/DECISIONS.md) | Keputusan terkunci, dampak lintas-OS, status |
+| [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Audit Tahap 0: fakta, asumsi, blocker |
 
-## Lini Gateway
-
-- [gateway/DECISIONS.md](gateway/DECISIONS.md) — keputusan terkunci dan pertanyaan terbuka
-- [gateway/HARDWARE-VERIFICATION.md](gateway/HARDWARE-VERIFICATION.md) — audit Tahap 0
+Prinsip bersama: deteksi/probe pasif, status jujur, kompatibilitas hanya berdasarkan bukti uji, tidak ada TX otomatis.

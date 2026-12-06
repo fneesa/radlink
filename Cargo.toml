@@ -12,6 +12,7 @@ members = [
     "crates/radlink-adapters",
     "crates/radlink-ptt",
     "crates/radlink-bridge",
+    "crates/radlink-config",
 ]
 
 [workspace.package]

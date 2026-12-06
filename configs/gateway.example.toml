@@ -1,0 +1,42 @@
+# Contoh konfigurasi gateway. Konservatif: semua UNVERIFIED, hanya monitor, TX eksklusif.
+# Tidak berisi frekuensi, pinout, atau rahasia. Isi pemilih audio sesuai perangkat nyata.
+
+antenna_mode = "dual_external"   # default; "single" hanya dengan combiner terverifikasi
+bridge_mode  = "monitor_only"    # monitor_only | simulated_bridge | controlled_bridge
+
+[interlock]
+mode = "exclusive"
+
+[auth]
+admin_token_env    = "RADLINK_ADMIN_TOKEN"
+operator_token_env = "RADLINK_OPERATOR_TOKEN"
+
+[[radios]]
+id = 1
+name = "Radio VHF"
+band = "vhf"
+model = "SCOM FC10 PRO"
+max_tx_secs = 60
+[radios.audio_in]
+name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-VHF"
+[radios.audio_out]
+name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-VHF"
+
+[[radios]]
+id = 2
+name = "Radio UHF"
+band = "uhf"
+model = "SCOM FC10 PRO"
+max_tx_secs = 60
+[radios.audio_in]
+name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-UHF"
+[radios.audio_out]
+name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-UHF"
+
+[[bridges]]
+from = 1
+to = 2
+
+[[bridges]]
+from = 2
+to = 1

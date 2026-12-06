@@ -1,4 +1,4 @@
-name: Windows build
+name: Build
 
 on:
   workflow_dispatch:
@@ -10,6 +10,14 @@ permissions:
   contents: write
 
 jobs:
+  linux-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --exclude radlink-desktop
+
   build:
     runs-on: windows-latest
     steps:

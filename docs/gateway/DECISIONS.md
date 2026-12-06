@@ -46,3 +46,6 @@ Default usulan dipakai untuk memulai (belum dikonfirmasi pengguna secara rinci):
 - `radlink-bridge`: MonitorOnly / SimulatedBridge / ControlledBridge (butuh semua `SafetyChecks`), anti-loop, penguncian sumber setelah timeout. 9 tes.
 
 Belum ada: audio (CPAL/ALSA, butuh `libasound2-dev`), PostgreSQL, API/dashboard gateway, AutoTone dari audio (deteksi tone), adapter PTT fisik, layanan systemd/Windows.
+
+## Status konfigurasi (2026-12-07)
+`radlink-config` + `configs/gateway.example.toml`: TOML dengan validasi (id unik, satu radio per band, pemilih audio stabil wajib, batas TX 1–600 dtk, aturan bridge merujuk radio yang ada, TX simultan butuh bukti RF dan tidak dengan antena tunggal, `controlled_bridge` ditolak selama radio `unverified`/PTT belum terverifikasi, token hanya nama variabel lingkungan). 10 tes. Pemilih audio pada contoh masih placeholder.
