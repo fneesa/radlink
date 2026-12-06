@@ -38,3 +38,11 @@ Master prompt menyebut target Linux/Debian. G-03 memperluasnya ke Windows. Konse
 - Backend DB di Windows (G-03 poin 4).
 - Lisensi Apache-2.0: konfirmasi sebelum publikasi.
 - Apakah FC10 PRO punya protokol programming (menentukan apakah Programming bisa menyetel tone, atau hanya instruksi manual).
+
+## Status Tahap 1 (2026-12-07)
+
+Default usulan dipakai untuk memulai (belum dikonfirmasi pengguna secara rinci): satu basis kode, `PttLine` sebagai antarmuka, penyimpanan lewat trait. Sudah ada, hanya logika + mock (bukan bukti hardware):
+- `radlink-ptt`: state per radio, watchdog, interlock eksklusif (TX simultan hanya dengan bukti RF tertulis), lepas darurat, fail-safe saat startup/Drop/disconnect, audit. 10 tes.
+- `radlink-bridge`: MonitorOnly / SimulatedBridge / ControlledBridge (butuh semua `SafetyChecks`), anti-loop, penguncian sumber setelah timeout. 9 tes.
+
+Belum ada: audio (CPAL/ALSA, butuh `libasound2-dev`), PostgreSQL, API/dashboard gateway, AutoTone dari audio (deteksi tone), adapter PTT fisik, layanan systemd/Windows.

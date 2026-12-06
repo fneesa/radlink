@@ -1,0 +1,8 @@
+[package]
+name = "radlink-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+radlink-ptt = { workspace = true }

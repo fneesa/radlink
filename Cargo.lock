@@ -4116,6 +4116,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "radlink-bridge"
+version = "0.1.0"
+dependencies = [
+ "radlink-ptt",
+]
+
+[[package]]
 name = "radlink-compat"
 version = "0.1.0"
 dependencies = [
@@ -4171,6 +4178,10 @@ dependencies = [
  "tokio",
  "windows 0.62.2",
 ]
+
+[[package]]
+name = "radlink-ptt"
+version = "0.1.0"
 
 [[package]]
 name = "radlink-tone"
