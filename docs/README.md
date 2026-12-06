@@ -14,3 +14,9 @@ Status: **Draft rancangan — belum diverifikasi hardware. Belum ada kode produk
 | [05 — Risiko, asumsi, dan keputusan](05-risiko-keputusan.md) | Keputusan, pertanyaan terbuka, risiko, blocker |
 
 Prinsip utama: **One-Plug Auto Detection tanpa tombol HT**, deteksi pasif tanpa tulis, status yang jujur per tahap, dan kompatibilitas hanya berdasarkan bukti uji.
+
+
+## Lini Gateway
+
+- [gateway/DECISIONS.md](gateway/DECISIONS.md) — keputusan terkunci dan pertanyaan terbuka
+- [gateway/HARDWARE-VERIFICATION.md](gateway/HARDWARE-VERIFICATION.md) — audit Tahap 0

@@ -1,0 +1,40 @@
+# Keputusan — Lini Produk Gateway
+
+Status: Tahap 0 (audit). Belum ada kode gateway. Tanggal: 2026-12-07.
+
+## Keputusan terkunci dari pemilik proyek
+
+| ID | Keputusan | Sumber |
+|----|-----------|--------|
+| G-01 | Nama repo dan produk tetap **RADLINK** (`fneesa/radlink`). Tidak ada perubahan nama. | Pengguna |
+| G-02 | **Satu workspace, dua lini produk**: *Programming* (setel radio) dan *Gateway* (bridge/base station). | Pengguna |
+| G-03 | Kedua lini harus punya versi **Windows dan Linux**. | Pengguna |
+| G-04 | Alur produk: radio disetel di Programming, lalu diarahkan ke Gateway. | Pengguna |
+
+## Keputusan dari master prompt Gateway (baseline)
+
+Rust; Tokio; Axum; audio CPAL (ALSA di Linux); PostgreSQL untuk konfigurasi/profil/audit; UI web ringan terpisah dari core; tanpa Kubernetes/Redis/Kafka; tanpa SIP/VoIP/WebRTC; pilot dua SCOM FC10 PRO (VHF + UHF) dengan soundcard USB terpisah dan PTT independen; antena Mode A (dual, default) dan Mode B (single, opsional, tanpa klaim TX simultan); TX arbitration/interlock konservatif; PTT mati saat start dan dilepas saat shutdown/error; AutoTone Sync Mode A hanya analog; DMR hanya roadmap (Tahap 5); status kompatibilitas SUPPORTED/PARTIAL/EXPERIMENTAL/UNVERIFIED/UNSUPPORTED; Apache-2.0 diusulkan (belum dikonfirmasi).
+
+## Dampak G-03 pada baseline (perlu dicatat, belum dibahas)
+
+Master prompt menyebut target Linux/Debian. G-03 memperluasnya ke Windows. Konsekuensi yang harus diputuskan sebelum Tahap 1 gateway:
+
+1. **Audio**: CPAL mendukung Windows (WASAPI) dan Linux (ALSA). Dapat satu basis kode, tetapi identifikasi perangkat stabil berbeda per OS (Linux: by-path/serial USB; Windows: endpoint ID). Perlu lapisan identifikasi per OS.
+2. **PTT**: metode berbeda per OS (GPIO/serial RTS/DTR/HID). Antarmuka `PttAdapter` sama, implementasi per OS. Metode PTT belum diverifikasi untuk FC10 PRO.
+3. **Service**: Linux memakai systemd; Windows memakai Windows Service. Keduanya wajib melepas PTT saat berhenti.
+4. **PostgreSQL di Windows**: lebih berat untuk pilot kecil. Usulan: repositori konfigurasi lewat trait, PostgreSQL sebagai backend utama; keputusan backend Windows menunggu persetujuan.
+5. **UI**: gateway memakai dashboard web (sama di kedua OS). GPUI tetap hanya untuk aplikasi desktop Programming di Windows.
+6. **Kendala build Linux GPUI**: `xattr 0.2.3` gagal di mesin Linux ini (lihat riwayat). Linux untuk Programming desktop belum terbukti; antarmuka web Programming adalah jalur Linux yang sudah berjalan.
+
+## Alur Programming → Gateway (G-04), batasan desain
+
+- Programming menghasilkan **berkas profil radio** (model, band, tone RX/TX, catatan kabel) yang diimpor Gateway dengan validasi.
+- Hanya data yang berasal dari baca radio terverifikasi atau input operator yang masuk profil; tidak ada nilai tebakan.
+- Gateway tidak menulis ke radio. Penyetelan hanya dari Programming, dengan gerbang keselamatan yang sudah ada.
+- Status per kapabilitas tetap jujur: profil yang belum diuji ditandai `UNVERIFIED`.
+
+## Pertanyaan terbuka
+
+- Backend DB di Windows (G-03 poin 4).
+- Lisensi Apache-2.0: konfirmasi sebelum publikasi.
+- Apakah FC10 PRO punya protokol programming (menentukan apakah Programming bisa menyetel tone, atau hanya instruksi manual).
