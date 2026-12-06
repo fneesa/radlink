@@ -291,6 +291,12 @@ impl<L: PttLine> Fleet<L> {
         self.log(id, now, AuditEvent::Released(ReleaseReason::Disconnected));
     }
 
+    /// Returns a Disconnected/Fault radio to Idle, only if its line releases successfully.
+    /// Does not assert PTT.
+    pub fn recover(&mut self, id: RadioId) -> bool {
+        self.radios.iter_mut().find(|r| r.id == id).map_or(false, |r| r.recover())
+    }
+
     pub fn shutdown(&mut self, now: Instant) {
         let ids: Vec<RadioId> = self.radios.iter().map(|r| r.id).collect();
         for id in ids {

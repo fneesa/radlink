@@ -25,18 +25,26 @@ use radlink_ptt::{
     Authorization, AuditEvent, Fleet, InterlockPolicy, PttController, PttState, RadioId, ReleaseReason,
     mock::MockPtt,
 };
+use radlink_audio::devices::Direction;
+use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
 const MIN_TOKEN_LEN: usize = 16;
+const AUDIO_STABLE: Duration = Duration::from_secs(2);
 const RATE_MAX: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 
 struct Core {
     fleet: Fleet<MockPtt>,
     bridge: Bridge,
+    tracker: SelectionTracker,
+    /// When true, TX is refused unless both audio devices of the radio are present.
+    require_audio: bool,
+    /// Human-readable audio events, newest last (bounded).
+    audio_log: Vec<String>,
 }
 
 impl Core {
@@ -64,7 +72,53 @@ impl Core {
             .iter()
             .map(|b| Rule { from: RadioId(b.from), to: RadioId(b.to), enabled: b.enabled })
             .collect();
-        Ok(Self { fleet, bridge: Bridge::new(mode, rules) })
+        let mut selectors = Vec::new();
+        for r in &cfg.radios {
+            selectors.push((r.id, Direction::Input, r.audio_in.clone()));
+            selectors.push((r.id, Direction::Output, r.audio_out.clone()));
+        }
+        Ok(Self {
+            fleet,
+            bridge: Bridge::new(mode, rules),
+            tracker: SelectionTracker::new(AUDIO_STABLE, selectors),
+            require_audio: false,
+            audio_log: Vec::new(),
+        })
+    }
+
+    fn audio_ready(&self, radio: u8) -> bool {
+        [Direction::Input, Direction::Output]
+            .iter()
+            .all(|d| matches!(self.tracker.state(radio, *d), Some(SlotState::Present { .. })))
+    }
+
+    /// Applies a device snapshot. Losing or ambiguating a radio's audio releases its PTT at once;
+    /// regaining it only returns the radio to Idle (it never asserts PTT).
+    fn observe_audio(&mut self, now: Instant, devices: &[radlink_audio::devices::DeviceInfo]) {
+        for ev in self.tracker.observe(now, devices) {
+            let (radio, text) = match &ev {
+                AudioEvent::Lost { radio, direction } => (*radio, format!("radio {radio}: audio {direction:?} lost")),
+                AudioEvent::Ambiguous { radio, direction, count } => {
+                    (*radio, format!("radio {radio}: audio {direction:?} ambiguous ({count} matches)"))
+                }
+                AudioEvent::Connected { radio, direction, name } => {
+                    (*radio, format!("radio {radio}: audio {direction:?} connected ({name})"))
+                }
+            };
+            match ev {
+                AudioEvent::Lost { .. } | AudioEvent::Ambiguous { .. } => self.fleet.on_disconnect(RadioId(radio), now),
+                AudioEvent::Connected { .. } => {
+                    if self.audio_ready(radio) {
+                        self.fleet.recover(RadioId(radio));
+                    }
+                }
+            }
+            self.audio_log.push(text);
+            if self.audio_log.len() > 200 {
+                self.audio_log.remove(0);
+            }
+        }
+        self.bridge.sync(&self.fleet);
     }
 
     fn tick(&mut self, now: Instant) {
@@ -195,7 +249,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
             let st = core.fleet.state(RadioId(r.id)).map(state_text).unwrap_or_else(|| "unknown".into());
             json!({
                 "id": r.id, "name": r.name, "band": r.band, "model": r.model,
-                "compat_status": r.compat_status, "ptt": st,
+                "compat_status": r.compat_status, "ptt": st, "audio_ready": core.audio_ready(r.id),
             })
         })
         .collect();
@@ -205,6 +259,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         "bridge_mode": app.config.bridge_mode,
         "interlock": app.config.interlock,
         "radios": radios,
+        "audio_events": core.audio_log.iter().rev().take(20).collect::<Vec<_>>(),
     })))
 }
 
@@ -275,6 +330,9 @@ struct RadioReq {
 async fn tx_request(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<RadioReq>) -> ApiResult {
     let auth = control_auth(&app, &headers)?;
     let mut core = lock(&app.core);
+    if core.require_audio && !core.audio_ready(req.radio) {
+        return Err(ApiError(StatusCode::CONFLICT, "denied: audio devices for this radio are not present".into()));
+    }
     match core.fleet.request_tx(RadioId(req.radio), Instant::now(), &auth) {
         Ok(()) => Ok(Json(json!({ "ok": true, "backend": "simulated" }))),
         Err(d) => Err(ApiError(StatusCode::CONFLICT, format!("denied: {d:?}"))),
@@ -348,7 +406,8 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
         return Err("a physical PTT method was chosen but no physical adapter exists yet".into());
     }
     let tokens = Tokens { admin: read_token(&cfg.auth.admin_token_env)?, operator: read_token(&cfg.auth.operator_token_env)? };
-    let core = Core::from_config(&cfg)?;
+    let mut core = Core::from_config(&cfg)?;
+    core.require_audio = true;
     Ok(AppState {
         core: Arc::new(Mutex::new(core)),
         tokens: Arc::new(tokens),
@@ -386,6 +445,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
         loop {
             iv.tick().await;
             lock(&wd).tick(Instant::now());
+        }
+    });
+
+    // Audio device monitor: enumeration may block, so it runs on the blocking pool.
+    let am = core.clone();
+    tokio::spawn(async move {
+        let mut iv = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            iv.tick().await;
+            match tokio::task::spawn_blocking(radlink_audio::devices::list_devices).await {
+                Ok(Ok(devs)) => lock(&am).observe_audio(Instant::now(), &devs),
+                // Enumeration failed: treat as no devices so PTT is released (fail-safe).
+                _ => lock(&am).observe_audio(Instant::now(), &[]),
+            }
         }
     });
 
@@ -443,6 +516,57 @@ mod tests {
         let status = resp.status();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    fn dev(name: &str) -> radlink_audio::devices::DeviceInfo {
+        radlink_audio::devices::DeviceInfo {
+            id: name.into(),
+            name: name.into(),
+            manufacturer: None,
+            address: None,
+            supports_input: true,
+            supports_output: true,
+            default_sample_rate: Some(48_000),
+            default_channels: Some(1),
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_loss_releases_ptt_and_blocks_tx_until_stable_again() {
+        let app = app_with(|c| {
+            for r in &mut c.radios {
+                let key = if r.id == 1 { "VHFCARD" } else { "UHFCARD" };
+                r.audio_in.name_contains = Some(key.into());
+                r.audio_out.name_contains = Some(key.into());
+            }
+        });
+        let t0 = Instant::now();
+        let both = [dev("VHFCARD"), dev("UHFCARD")];
+        {
+            let mut core = lock(&app.core);
+            core.require_audio = true;
+            core.observe_audio(t0, &both);
+        }
+        // Not stable yet: TX denied.
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("a"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        lock(&app.core).observe_audio(t0 + AUDIO_STABLE, &both);
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("a"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::OK);
+        // The VHF card disappears while transmitting: PTT released immediately.
+        lock(&app.core).observe_audio(t0 + AUDIO_STABLE * 2, &[dev("UHFCARD")]);
+        assert!(!lock(&app.core).fleet.is_tx(RadioId(1)));
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("a"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        // Back, but only usable after the stable period; reconnecting never asserts PTT.
+        let t1 = t0 + AUDIO_STABLE * 3;
+        lock(&app.core).observe_audio(t1, &both);
+        assert!(!lock(&app.core).fleet.is_tx(RadioId(1)));
+        lock(&app.core).observe_audio(t1 + AUDIO_STABLE, &both);
+        let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("a"), Some(json!({"radio": 1}))).await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, st) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;
+        assert!(st["audio_events"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().contains("lost")));
     }
 
     #[tokio::test]

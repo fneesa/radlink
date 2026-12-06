@@ -69,3 +69,9 @@ Proposed defaults were used to start (not yet confirmed in detail by the owner):
 Not verified (needs real radio audio): behaviour with real speech overlapping the CTCSS band, squelch tails, discriminator polarity (the N/I mapping assumes bit 1 = positive level), and the CTCSS/DCS tables per radio model. The audio capture path that feeds these detectors does not exist yet.
 
 References for the DCS code word: [Rebuilt From the Air, Part 3 (GopherTrunk)](https://gophertrunk.org/blog/solution-postmortem/rebuilt-from-the-air-03-ctcss-dcs-tone-gates/) and [dsd-neo PR #586](https://github.com/arancormonk/dsd-neo/pull/586).
+
+## Audio loss handling (2026-12-07)
+
+The gateway polls audio devices once per second and feeds `SelectionTracker`. Losing or ambiguating a radio's input or output releases its PTT immediately and marks it Disconnected. TX is refused (409) unless both devices of the radio are present and stable for 2 s. Reconnecting returns the radio to Idle and never asserts PTT. A failed enumeration is treated as "no devices" (fail-safe). Events appear in `/api/status` as `audio_events`.
+
+Unverified: behaviour with real USB soundcards (see the ALSA multiple-PCM ambiguity in HARDWARE-VERIFICATION.md). With the placeholder selectors in the example config, TX stays denied until real selectors match.
