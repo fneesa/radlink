@@ -13,6 +13,7 @@ members = [
     "crates/radlink-ptt",
     "crates/radlink-bridge",
     "crates/radlink-config",
+    "crates/radlink-gateway",
 ]
 
 [workspace.package]
@@ -23,6 +24,8 @@ license = "UNLICENSED"
 [workspace.dependencies]
 radlink-domain = { path = "crates/radlink-domain" }
 radlink-ptt = { path = "crates/radlink-ptt" }
+radlink-config = { path = "crates/radlink-config" }
+radlink-bridge = { path = "crates/radlink-bridge" }
 radlink-monitor = { path = "crates/radlink-monitor" }
 radlink-compat = { path = "crates/radlink-compat" }
 radlink-diag = { path = "crates/radlink-diag" }

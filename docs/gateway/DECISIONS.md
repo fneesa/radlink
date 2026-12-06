@@ -49,3 +49,6 @@ Belum ada: audio (CPAL/ALSA, butuh `libasound2-dev`), PostgreSQL, API/dashboard 
 
 ## Status konfigurasi (2026-12-07)
 `radlink-config` + `configs/gateway.example.toml`: TOML dengan validasi (id unik, satu radio per band, pemilih audio stabil wajib, batas TX 1–600 dtk, aturan bridge merujuk radio yang ada, TX simultan butuh bukti RF dan tidak dengan antena tunggal, `controlled_bridge` ditolak selama radio `unverified`/PTT belum terverifikasi, token hanya nama variabel lingkungan). 10 tes. Pemilih audio pada contoh masih placeholder.
+
+## Status server gateway (2026-12-07)
+`radlink-gateway` (Axum): `/healthz`, `/readyz`, `/api/status`, `/api/audit`, `/api/config` (admin), `/api/tx/{request,release,emergency-release}`, `/api/sim/rx`, dashboard `/`. Token Bearer dari variabel lingkungan (min. 16 karakter, tanpa default), peran admin/operator, rate limit 20 perintah/10 dtk, header `X-Operator` wajib untuk perintah kontrol (masuk audit), watchdog 200 ms, shutdown melepas PTT, bind default 127.0.0.1. **Backend selalu `simulated`**; start ditolak untuk `controlled_bridge` atau metode PTT fisik. 11 tes + uji asap manual. Belum ada: TLS (taruh di belakang reverse proxy), perlindungan replay, impor konfigurasi, penyimpanan audit permanen, audio nyata.

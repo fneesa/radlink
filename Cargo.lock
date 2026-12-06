@@ -4178,6 +4178,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "radlink-gateway"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "radlink-bridge",
+ "radlink-config",
+ "radlink-ptt",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "radlink-monitor"
 version = "0.1.0"
 dependencies = [
