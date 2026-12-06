@@ -1,10 +1,14 @@
-//! AutoTone Sync Mode A: normalisation and comparison of CTCSS/DCS tones from configuration data.
+//! AutoTone Sync Mode A: normalisation and comparison of CTCSS/DCS tones from configuration data,
+//! detection from audio ([`detect`]) and the detected/mapped/applied state model ([`autotone`]).
 //!
 //! Pure logic, no I/O. It never "guesses" a tone: a value that is not a standard tone
 //! is flagged `Unverifiable`, unless it differs only by 0.1 Hz rounding.
 //!
 //! NOTE: the tables below are general reference tables (EIA CTCSS, standard DCS codes) and
 //! must be verified against each radio model's documentation before being used for writing.
+
+pub mod autotone;
+pub mod detect;
 
 use std::fmt;
 

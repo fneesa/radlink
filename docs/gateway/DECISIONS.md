@@ -57,3 +57,15 @@ Proposed defaults were used to start (not yet confirmed in detail by the owner):
 ## Audio status (2026-12-07)
 
 `radlink-audio`: CPAL/ALSA enumeration, device selection (AND of all selectors, ambiguity refused, order-independent), dBFS level meter, clipping and silence detection, a ring buffer that counts underruns/overruns and reports latency, a synthetic sine source, a synthetic loopback. 13 tests. Gateway endpoint `/api/audio/devices`. Not yet present: capture/playback streams to a device, handling of many PCMs per card, reconnect when a device drops.
+
+## AutoTone status (2026-12-07)
+
+`radlink-tone` now has three layers: normalisation/comparison (`lib.rs`), detection from audio (`detect.rs`) and the detected → mapped → applied state model (`autotone.rs`). 24 tests, all on synthetic signals.
+
+- **CTCSS**: Goertzel over all 54 standard tones on a 4th-order low-passed, Hann-windowed signal (needs ≥ 500 ms; ≥ 1 s recommended). Confidence from the tone's share of signal power and its margin over tones ≥ 4 Hz away. Off-grid frequencies (e.g. 90.0 Hz) never reach `High`.
+- **DCS**: matched filter over the 23-bit code word at 134.4 bit/s, all rotations. The word construction is **verified against a published value** (D023N = `0x763813`, inverted `0x09C7EC`; the generator that matches this layout is `0xC75`, not `0xAE3`) and every table code is a valid Golay codeword. Different codes share the same bits on air (e.g. 023N ≡ 047I), so the detector returns **all equivalent candidates** and the state model asks the operator to choose.
+- **State model**: `Applied` can only be reached by an explicit operator confirmation of the mapped tone; detection or mapping alone never sets it. Statuses: Detected / Mapped / Applied / Unsupported / LowConfidence / Failed, with history.
+
+Not verified (needs real radio audio): behaviour with real speech overlapping the CTCSS band, squelch tails, discriminator polarity (the N/I mapping assumes bit 1 = positive level), and the CTCSS/DCS tables per radio model. The audio capture path that feeds these detectors does not exist yet.
+
+References for the DCS code word: [Rebuilt From the Air, Part 3 (GopherTrunk)](https://gophertrunk.org/blog/solution-postmortem/rebuilt-from-the-air-03-ctcss-dcs-tone-gates/) and [dsd-neo PR #586](https://github.com/arancormonk/dsd-neo/pull/586).
