@@ -32,7 +32,7 @@ pub const DCS_TABLE: &[u16] = &[
     654, 662, 664, 703, 712, 723, 731, 732, 734, 743, 754,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Tone {
     None,

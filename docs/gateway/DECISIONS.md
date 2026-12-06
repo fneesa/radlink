@@ -85,3 +85,9 @@ Not done: PostgreSQL sink (needs your approval and a dedicated database/role), l
 ## Configuration import (2026-12-07)
 
 `POST /api/config/validate` (admin only, rate limited, 64 KiB max, body `{"toml": "..."}`) checks a candidate configuration and reports schema/semantic issues plus things this build refuses to run (controlled_bridge, any physical PTT method). It never applies anything (`applied: false` always): the running configuration changes only by editing the file and restarting. Live reload is deliberately not implemented because changing PTT-related settings under a running transmitter is a safety risk.
+
+## Radio profile (2026-12-07)
+
+`radlink-profile` implements the Programming → Gateway hand-off (G-04) as a versioned TOML file (`schema_version = 1`, unknown fields rejected). It carries model, band, compatibility status (with an evidence reference from `partial` upwards) and operator-confirmed CTCSS/DCS tones. It deliberately carries **no** PTT wiring, audio selectors, frequencies or levels. `to_radio_config` yields a gateway radio entry with PTT `unverified`, so importing a profile can never enable transmission.
+
+Not done yet: Programming does not export profiles (no radio read/write exists), and the gateway has no profile-import command; only the crate and its tests exist.

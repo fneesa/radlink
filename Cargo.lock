@@ -4463,6 +4463,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "radlink-profile"
+version = "0.1.0"
+dependencies = [
+ "radlink-config",
+ "radlink-tone",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "radlink-ptt"
 version = "0.1.0"
 

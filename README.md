@@ -8,7 +8,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue)
 ![Status](https://img.shields.io/badge/status-pre--hardware%20(simulation%20only)-yellow)
-![Tests](https://img.shields.io/badge/tests-132%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-138%20passing-brightgreen)
 
 [Overview](#-overview) · [Quick start](#-quick-start) · [Architecture](#-architecture) · [Safety](#-safety-by-design) · [Status](#-honest-status) · [Docs](#-documentation)
 
@@ -94,6 +94,7 @@ flowchart LR
 | `radlink-ptt` | PTT state, interlock, watchdog, fail-safe, audit |
 | `radlink-bridge` | Monitor-only / simulated bridge with anti-loop |
 | `radlink-config` | TOML gateway configuration with strict validation |
+| `radlink-profile` | Radio profile: the Programming → Gateway hand-off (no PTT wiring) |
 | `radlink-audio` | Device enumeration, level analysis, device-loss tracking |
 | `radlink-gateway` | Server, auth, dashboard, durable audit |
 
