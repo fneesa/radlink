@@ -1,0 +1,9 @@
+[package]
+name = "radlink-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+radlink-config = { workspace = true }
+cpal = "0.18"

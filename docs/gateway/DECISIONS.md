@@ -52,3 +52,6 @@ Belum ada: audio (CPAL/ALSA, butuh `libasound2-dev`), PostgreSQL, API/dashboard 
 
 ## Status server gateway (2026-12-07)
 `radlink-gateway` (Axum): `/healthz`, `/readyz`, `/api/status`, `/api/audit`, `/api/config` (admin), `/api/tx/{request,release,emergency-release}`, `/api/sim/rx`, dashboard `/`. Token Bearer dari variabel lingkungan (min. 16 karakter, tanpa default), peran admin/operator, rate limit 20 perintah/10 dtk, header `X-Operator` wajib untuk perintah kontrol (masuk audit), watchdog 200 ms, shutdown melepas PTT, bind default 127.0.0.1. **Backend selalu `simulated`**; start ditolak untuk `controlled_bridge` atau metode PTT fisik. 11 tes + uji asap manual. Belum ada: TLS (taruh di belakang reverse proxy), perlindungan replay, impor konfigurasi, penyimpanan audit permanen, audio nyata.
+
+## Status audio (2026-12-07)
+`radlink-audio`: enumerasi CPAL/ALSA, pemilihan perangkat (AND semua pemilih, ambiguitas ditolak, urutan tidak berpengaruh), meter level dBFS, deteksi clipping dan senyap, ring buffer dengan hitung underrun/overrun dan latensi, sumber sinus sintetis, loopback sintetis. 13 tes. Endpoint gateway `/api/audio/devices`. Belum ada: stream capture/playback ke perangkat, penanganan banyak-PCM-per-kartu, reconnect saat perangkat putus.

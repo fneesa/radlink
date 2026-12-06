@@ -12,7 +12,7 @@ Tanggal audit: 2026-12-07. Tidak ada transmit. Tidak ada perangkat radio atau so
 | Rust | rustc/cargo 1.100.0; target terpasang: linux-gnu, windows-gnu, windows-msvc |
 | Kartu suara ALSA | 1 kartu: Intel HDA (virtual). **Tidak ada soundcard USB.** |
 | `aplay`/`arecord` | ada |
-| Header ALSA (`libasound2-dev`), `pkg-config` | **tidak terpasang** (CPAL/ALSA belum bisa dikompilasi di sini) |
+| Header ALSA (`libasound2-dev`), `pkg-config` | terpasang 2026-12-07 (ALSA 1.2.11); CPAL 0.18 terkompilasi |
 | USB | hanya root hub dan tablet QEMU. **Tidak ada radio/kabel/soundcard.** |
 | Port serial | tidak ada `/dev/ttyUSB*`, `/dev/ttyACM*` |
 | Grup pengguna | tidak termasuk `audio` |
@@ -48,3 +48,9 @@ Per radio SCOM FC10 PRO (dan DSR sebagai target evaluasi). Tidak ada yang diisi 
 3. Sediakan dokumentasi/foto konektor FC10 PRO atau izinkan pengukuran terkendali.
 
 Tahap 1 (core, mock audio, mock PTT, interlock, watchdog) tidak memerlukan hardware dan dapat dimulai setelah poin 1.
+
+## 5. Temuan enumerasi audio (2026-12-07, mesin audit, tanpa soundcard USB)
+
+- CPAL/ALSA melaporkan satu kartu fisik sebagai banyak "perangkat" (`alsa:front:CARD=Intel`, `surround40:`, `surround51:`, dll.), ditambah `alsa:default`, `alsa:pipewire`, `alsa:null`.
+- Akibatnya pemilih `name_contains`/`by_path` pada soundcard USB nyata hampir pasti memberi hasil `ambiguous` (beberapa PCM untuk kartu yang sama). Belum ditangani: perlu aturan memilih satu PCM per kartu (mis. `hw:`/`plughw:` saja) setelah diuji dengan soundcard USB nyata. Sampai itu, hasil `ambiguous` memang ditolak, bukan dipilih acak.
+- `usb_serial` dan `by_path` hanya mencocokkan ID/alamat yang dilaporkan CPAL; belum terbukti memuat serial USB.

@@ -228,6 +228,40 @@ async fn audit(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     Ok(Json(Value::Array(rows)))
 }
 
+fn resolution_json(devs: &[radlink_audio::devices::DeviceInfo], sel: &radlink_config::AudioSelector, dir: radlink_audio::devices::Direction) -> Value {
+    use radlink_audio::devices::{Resolution, resolve};
+    match resolve(devs, sel, dir) {
+        Resolution::Found(d) => json!({ "status": "found", "device": d.name, "id": d.id }),
+        Resolution::Ambiguous(v) => json!({ "status": "ambiguous", "candidates": v.iter().map(|d| d.name.clone()).collect::<Vec<_>>() }),
+        Resolution::NotFound => json!({ "status": "not_found" }),
+    }
+}
+
+/// Perangkat audio yang terlihat oleh sistem dan hasil pencocokan per radio. Tidak membuka stream.
+async fn audio_devices(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
+    use radlink_audio::devices::{Direction, list_devices};
+    authorize(&app, &headers, Role::Operator)?;
+    let devs = list_devices().map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("{e:?}")))?;
+    let radios: Vec<Value> = app
+        .config
+        .radios
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.id, "name": r.name,
+                "audio_in": resolution_json(&devs, &r.audio_in, Direction::Input),
+                "audio_out": resolution_json(&devs, &r.audio_out, Direction::Output),
+            })
+        })
+        .collect();
+    let list: Vec<Value> = devs
+        .iter()
+        .map(|d| json!({ "id": d.id, "name": d.name, "input": d.supports_input, "output": d.supports_output,
+                          "sample_rate": d.default_sample_rate, "channels": d.default_channels }))
+        .collect();
+    Ok(Json(json!({ "devices": list, "radios": radios })))
+}
+
 async fn config_export(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     authorize(&app, &headers, Role::Admin)?;
     Ok(Json(serde_json::to_value(&*app.config).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?))
@@ -292,6 +326,7 @@ fn router(app: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/audit", get(audit))
         .route("/api/config", get(config_export))
+        .route("/api/audio/devices", get(audio_devices))
         .route("/api/tx/request", post(tx_request))
         .route("/api/tx/release", post(tx_release))
         .route("/api/tx/emergency-release", post(tx_emergency))
@@ -457,6 +492,20 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         let (_, v) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;
         assert!(v["radios"].as_array().unwrap().iter().all(|r| r["ptt"] == "idle"));
+    }
+
+    #[tokio::test]
+    async fn audio_devices_requires_auth_and_reports_each_radio() {
+        let app = app_with(|_| {});
+        assert_eq!(call(&app, "GET", "/api/audio/devices", None, None, None).await.0, StatusCode::UNAUTHORIZED);
+        let (s, v) = call(&app, "GET", "/api/audio/devices", Some(OPER), None, None).await;
+        if s == StatusCode::OK {
+            // Pemilih contoh masih placeholder, jadi tidak boleh ada yang "found".
+            assert_eq!(v["radios"].as_array().unwrap().len(), 2);
+            assert_eq!(v["radios"][0]["audio_in"]["status"], "not_found");
+        } else {
+            assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        }
     }
 
     #[tokio::test]
