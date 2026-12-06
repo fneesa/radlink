@@ -90,4 +90,6 @@ Not done: PostgreSQL sink (needs your approval and a dedicated database/role), l
 
 `radlink-profile` implements the Programming → Gateway hand-off (G-04) as a versioned TOML file (`schema_version = 1`, unknown fields rejected). It carries model, band, compatibility status (with an evidence reference from `partial` upwards) and operator-confirmed CTCSS/DCS tones. It deliberately carries **no** PTT wiring, audio selectors, frequencies or levels. `to_radio_config` yields a gateway radio entry with PTT `unverified`, so importing a profile can never enable transmission.
 
-Not done yet: Programming does not export profiles (no radio read/write exists), and the gateway has no profile-import command; only the crate and its tests exist.
+`POST /api/config/merge-profile` (admin, rate limited) adds a profile plus operator-supplied id and audio selectors to the running configuration and returns the validated candidate TOML. It is a dry run (`applied: false`): save the text as the config file and restart.
+
+Not done yet: Programming does not export profiles (no radio read/write exists).

@@ -4445,10 +4445,12 @@ dependencies = [
  "radlink-bridge",
  "radlink-config",
  "radlink-diag",
+ "radlink-profile",
  "radlink-ptt",
  "serde",
  "serde_json",
  "tokio",
+ "toml 0.8.23",
  "tower",
 ]
 

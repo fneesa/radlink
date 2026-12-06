@@ -431,6 +431,44 @@ async fn config_validate(State(app): State<AppState>, headers: HeaderMap, Json(r
 }
 
 #[derive(Deserialize)]
+struct MergeProfileReq {
+    profile: String,
+    id: u8,
+    audio_in: radlink_config::AudioSelector,
+    audio_out: radlink_config::AudioSelector,
+}
+
+/// Dry run: adds a radio profile to the running configuration and returns the candidate TOML.
+/// Nothing is applied; the operator reviews the text, saves it as the config file and restarts.
+async fn config_merge_profile(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<MergeProfileReq>) -> ApiResult {
+    authorize(&app, &headers, Role::Admin)?;
+    if !lock(&app.limiter).allow(Instant::now()) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many requests".into()));
+    }
+    if req.profile.len() > 16 * 1024 {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "profile is larger than 16 KiB".into()));
+    }
+    let rejected = |issues: Vec<Value>| Json(json!({ "valid": false, "issues": issues, "candidate_toml": null, "applied": false }));
+    let profile = match radlink_profile::parse(&req.profile) {
+        Ok(p) => p,
+        Err(radlink_profile::ProfileError::Parse(m)) => return Ok(rejected(vec![json!({ "path": "profile", "message": m })])),
+        Err(radlink_profile::ProfileError::Invalid(v)) => {
+            return Ok(rejected(v.into_iter().map(|i| json!({ "path": format!("profile.{}", i.field), "message": i.message })).collect()));
+        }
+    };
+    let mut cfg = (*app.config).clone();
+    cfg.radios.push(profile.to_radio_config(req.id, req.audio_in, req.audio_out));
+    let issues = radlink_config::validate(&cfg);
+    let mut list: Vec<Value> = issues.iter().map(|i| json!({ "path": i.path, "message": i.message })).collect();
+    list.extend(gateway_refusals(&cfg).into_iter().map(|m| json!({ "path": "", "message": m })));
+    if !list.is_empty() {
+        return Ok(rejected(list));
+    }
+    let text = toml::to_string(&cfg).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({ "valid": true, "issues": [], "candidate_toml": text, "applied": false })))
+}
+
+#[derive(Deserialize)]
 struct RadioReq {
     radio: u8,
 }
@@ -507,6 +545,7 @@ fn router(app: AppState) -> Router {
         .route("/api/audit", get(audit))
         .route("/api/config", get(config_export))
         .route("/api/config/validate", post(config_validate))
+        .route("/api/config/merge-profile", post(config_merge_profile))
         .route("/api/audio/devices", get(audio_devices))
         .route("/api/tx/request", post(tx_request))
         .route("/api/tx/release", post(tx_release))
@@ -813,6 +852,37 @@ mod tests {
         assert_eq!(lock(&app.core).fleet.state(RadioId(1)), Some(&PttState::Idle));
         let big = "x".repeat(70 * 1024);
         assert_eq!(call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&big)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn merge_profile_is_a_dry_run_that_cannot_enable_ptt() {
+        // Start from a config with only the UHF radio so a VHF profile fits.
+        let app = app_with(|c| {
+            c.radios.retain(|r| r.id == 2);
+            c.bridges.clear();
+        });
+        let profile = "schema_version = 1\nname = \"Radio VHF\"\nmodel = \"SCOM FC10 PRO\"\nband = \"vhf\"\n";
+        let sel = json!({ "by_path": null, "usb_serial": null, "name_contains": "VHFCARD" });
+        let body = json!({ "profile": profile, "id": 1, "audio_in": sel, "audio_out": sel });
+        let url = "/api/config/merge-profile";
+        assert_eq!(call(&app, "POST", url, Some(OPER), None, Some(body.clone())).await.0, StatusCode::FORBIDDEN);
+        let (s, v) = call(&app, "POST", url, Some(ADMIN), None, Some(body.clone())).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["valid"], true, "{v}");
+        assert_eq!(v["applied"], false);
+        let cand = radlink_config::parse(v["candidate_toml"].as_str().unwrap()).unwrap();
+        assert_eq!(cand.radios.len(), 2);
+        assert!(cand.radios.iter().all(|r| r.ptt == radlink_config::PttMethod::Unverified));
+        // Running state is unchanged.
+        assert_eq!(app.config.radios.len(), 1);
+        // Same band twice, bad profile and duplicate id are reported, not merged.
+        let uhf = profile.replace("vhf", "uhf");
+        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": uhf, "id": 3, "audio_in": sel, "audio_out": sel }))).await;
+        assert_eq!(v["valid"], false);
+        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": profile, "id": 2, "audio_in": sel, "audio_out": sel }))).await;
+        assert_eq!(v["valid"], false);
+        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": "garbage", "id": 1, "audio_in": sel, "audio_out": sel }))).await;
+        assert_eq!(v["valid"], false);
     }
 
     #[tokio::test]
