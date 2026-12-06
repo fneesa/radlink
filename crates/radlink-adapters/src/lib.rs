@@ -1,12 +1,12 @@
-//! Kerangka adapter protokol radio (Tahap 2) dengan penjaga keamanan.
+//! Radio protocol adapter framework (stage 2) with safety guards.
 //!
-//! Crate ini TIDAK berisi protokol radio nyata. Protokol hanya boleh ditambahkan dari
-//! dokumentasi resmi dan diuji pada radio uji. Yang ada di sini adalah aturan yang harus
-//! ditaati semua adapter:
-//! - probe hanya lewat [`ProbeChannel`] yang dibatasi anggaran (byte, percobaan, waktu);
-//! - baca/tulis ditolak bila status kapabilitas adapter belum `PartiallyVerified`;
-//! - tulis wajib [`WriteToken`] (konfirmasi pengguna + cadangan tersimpan) dan selalu
-//!   diikuti verifikasi; gangguan atau selisih menghasilkan `NeedsManualCheck`, bukan sukses.
+//! This crate contains NO real radio protocol. A protocol may only be added from
+//! official documentation and tested on a test radio. What lives here are the rules that every
+//! adapter must obey:
+//! - probing only goes through [`ProbeChannel`], which is limited by a budget (bytes, attempts, time);
+//! - read/write is refused unless the adapter's capability status is at least `PartiallyVerified`;
+//! - writing requires a [`WriteToken`] (user confirmation + saved backup) and is always
+//!   followed by verification; an interruption or mismatch yields `NeedsManualCheck`, never success.
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,7 @@ pub enum TransportError {
     Io(String),
 }
 
-/// Transport byte dua arah (serial nyata atau mock).
+/// Two-way byte transport (real serial or mock).
 pub trait Transport: Send {
     fn write_all(&mut self, data: &[u8], timeout: Duration) -> Result<(), TransportError>;
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize, TransportError>;
@@ -68,8 +68,8 @@ impl From<TransportError> for ProtocolError {
     }
 }
 
-/// Saluran probe: satu-satunya akses transport bagi `probe`. Setiap kirim dicek terhadap anggaran
-/// SEBELUM byte keluar, sehingga adapter tidak dapat mengirim lebih dari yang diizinkan.
+/// Probe channel: the only transport access for `probe`. Every send is checked against the budget
+/// BEFORE bytes leave, so an adapter cannot send more than allowed.
 pub struct ProbeChannel<'a> {
     transport: &'a mut dyn Transport,
     budget: ProbeBudget,
@@ -88,12 +88,12 @@ impl<'a> ProbeChannel<'a> {
     }
 
     pub fn send(&mut self, data: &[u8]) -> Result<(), ProtocolError> {
-        let remaining = self.remaining().ok_or(ProtocolError::BudgetExceeded("waktu"))?;
+        let remaining = self.remaining().ok_or(ProtocolError::BudgetExceeded("time"))?;
         if self.attempts >= self.budget.max_attempts {
-            return Err(ProtocolError::BudgetExceeded("percobaan"));
+            return Err(ProtocolError::BudgetExceeded("attempts"));
         }
         if self.bytes_sent + data.len() > self.budget.max_bytes_sent {
-            return Err(ProtocolError::BudgetExceeded("byte"));
+            return Err(ProtocolError::BudgetExceeded("bytes"));
         }
         self.attempts += 1;
         self.bytes_sent += data.len();
@@ -102,7 +102,7 @@ impl<'a> ProbeChannel<'a> {
     }
 
     pub fn receive(&mut self, buf: &mut [u8]) -> Result<usize, ProtocolError> {
-        let remaining = self.remaining().ok_or(ProtocolError::BudgetExceeded("waktu"))?;
+        let remaining = self.remaining().ok_or(ProtocolError::BudgetExceeded("time"))?;
         Ok(self.transport.read(buf, remaining)?)
     }
 
@@ -122,14 +122,14 @@ pub enum ProbeOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawImage(pub Vec<u8>);
 
-/// Bukti konfirmasi pengguna untuk menulis. Dibuat oleh UI setelah dialog konfirmasi.
+/// Proof of user confirmation for writing. Created by the UI after a confirmation dialog.
 #[derive(Debug, Clone)]
 pub struct UserConfirmation {
     pub device_label: String,
     pub backup_saved: bool,
 }
 
-/// Token tulis. Tidak dapat dibuat tanpa konfirmasi yang valid; tidak dapat disalin.
+/// Write token. It cannot be created without a valid confirmation and cannot be copied.
 #[derive(Debug)]
 pub struct WriteToken(());
 
@@ -174,11 +174,11 @@ pub enum GateError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome {
     Verified,
-    /// Tulis terganggu atau hasil baca ulang berbeda: pengguna harus memeriksa radio manual.
+    /// The write was interrupted or the read-back differs: the user must check the radio manually.
     NeedsManualCheck(String),
 }
 
-/// Menjalankan operasi adapter dengan semua penjaga. Antarmuka inilah yang dipakai UI.
+/// Runs adapter operations with every guard. This is the interface the UI uses.
 pub struct Guarded<'a> {
     adapter: &'a mut dyn ProtocolAdapter,
 }
@@ -190,7 +190,7 @@ impl<'a> Guarded<'a> {
 
     pub fn identify(&mut self, t: &mut dyn Transport, budget: ProbeBudget) -> Result<ProbeOutcome, GateError> {
         let status = self.adapter.capabilities().identify;
-        // Probe hanya boleh pada adapter yang tidak ditandai tidak didukung.
+        // Probing is only allowed on adapters that are not marked unsupported.
         if status == CapabilityStatus::Unsupported {
             return Err(GateError::NotTrusted { operation: "identify", status });
         }
@@ -206,7 +206,7 @@ impl<'a> Guarded<'a> {
         self.adapter.read_image(t, timeout).map_err(GateError::Protocol)
     }
 
-    /// Tulis lalu baca ulang dan bandingkan.
+    /// Write, then read back and compare.
     pub fn write_and_verify(
         &mut self,
         t: &mut dyn Transport,
@@ -222,17 +222,17 @@ impl<'a> Guarded<'a> {
             return Err(GateError::NotTrusted { operation: "read-back", status: caps.read });
         }
         if let Err(e) = self.adapter.write_image(t, image, &token, timeout) {
-            return Ok(WriteOutcome::NeedsManualCheck(format!("tulis terganggu: {e:?}")));
+            return Ok(WriteOutcome::NeedsManualCheck(format!("write interrupted: {e:?}")));
         }
         match self.adapter.read_image(t, timeout) {
             Ok(back) if back == *image => Ok(WriteOutcome::Verified),
-            Ok(_) => Ok(WriteOutcome::NeedsManualCheck("hasil baca ulang berbeda dari yang ditulis".into())),
-            Err(e) => Ok(WriteOutcome::NeedsManualCheck(format!("baca ulang gagal: {e:?}"))),
+            Ok(_) => Ok(WriteOutcome::NeedsManualCheck("read-back differs from what was written".into())),
+            Err(e) => Ok(WriteOutcome::NeedsManualCheck(format!("read-back failed: {e:?}"))),
         }
     }
 }
 
-/// Transport tiruan untuk uji. Semua data dari sini bersifat `synthetic`, bukan bukti hardware.
+/// Mock transport for tests. All data from here is `synthetic`, not hardware evidence.
 pub mod mock {
     use super::*;
 
@@ -270,7 +270,7 @@ mod tests {
 
     const T: Duration = Duration::from_secs(1);
 
-    /// Adapter sintetis; bukan protokol radio nyata.
+    /// Synthetic adapter; not a real radio protocol.
     struct Fake {
         caps: AdapterCapabilities,
         image: Vec<u8>,
@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn token() -> WriteToken {
-        WriteToken::from_confirmation(&UserConfirmation { device_label: "HT uji".into(), backup_saved: true }).unwrap()
+        WriteToken::from_confirmation(&UserConfirmation { device_label: "test radio".into(), backup_saved: true }).unwrap()
     }
 
     #[test]
@@ -327,8 +327,8 @@ mod tests {
         let mut fake = Fake::new(CapabilityStatus::Unknown, CapabilityStatus::Unknown);
         let budget = ProbeBudget { max_bytes_sent: 1, max_attempts: 5, total_timeout: T };
         let r = Guarded::new(&mut fake).identify(&mut t, budget);
-        assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("byte"))));
-        assert_eq!(t.sent, vec![0xAA], "hanya byte pertama yang boleh keluar");
+        assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("bytes"))));
+        assert_eq!(t.sent, vec![0xAA], "only the first byte may leave");
     }
 
     #[test]
@@ -337,7 +337,7 @@ mod tests {
         let mut fake = Fake::new(CapabilityStatus::Unknown, CapabilityStatus::Unknown);
         let budget = ProbeBudget { max_bytes_sent: 100, max_attempts: 1, total_timeout: T };
         let r = Guarded::new(&mut fake).identify(&mut t, budget);
-        assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("percobaan"))));
+        assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("attempts"))));
         assert_eq!(t.sent.len(), 1);
     }
 

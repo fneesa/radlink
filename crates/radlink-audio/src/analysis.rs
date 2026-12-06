@@ -1,8 +1,8 @@
-//! Analisis sinyal murni (tanpa perangkat): level, clipping, senyap, buffer, sumber sintetis.
+//! Pure signal analysis (no device): level, clipping, silence, buffer, synthetic source.
 
 use std::collections::VecDeque;
 
-/// Dasar dBFS untuk sinyal nol (hindari -inf).
+/// dBFS floor for a zero signal (avoids -inf).
 pub const FLOOR_DBFS: f32 = -120.0;
 
 fn to_dbfs(linear: f32) -> f32 {
@@ -20,7 +20,7 @@ pub struct LevelReading {
     pub clipped: bool,
 }
 
-/// Ambang clipping: sampel mendekati skala penuh.
+/// Clipping threshold: samples near full scale.
 pub const CLIP_THRESHOLD: f32 = 0.999;
 
 pub fn analyze(samples: &[f32]) -> LevelReading {
@@ -37,7 +37,7 @@ pub fn analyze(samples: &[f32]) -> LevelReading {
     LevelReading { peak_dbfs: to_dbfs(peak), rms_dbfs: to_dbfs(rms), clipped: peak >= CLIP_THRESHOLD }
 }
 
-/// Mendeteksi senyap: RMS di bawah ambang selama `hold_ms` berturut-turut.
+/// Detects silence: RMS below the threshold for `hold_ms` consecutive milliseconds.
 #[derive(Debug, Clone)]
 pub struct SilenceDetector {
     threshold_dbfs: f32,
@@ -50,7 +50,7 @@ impl SilenceDetector {
         Self { threshold_dbfs, hold_ms, quiet_ms: 0 }
     }
 
-    /// `block_ms`: durasi blok yang menghasilkan `reading`. Mengembalikan true bila sedang senyap.
+    /// `block_ms`: duration of the block that produced `reading`. Returns true while silent.
     pub fn feed(&mut self, reading: &LevelReading, block_ms: u32) -> bool {
         if reading.rms_dbfs < self.threshold_dbfs {
             self.quiet_ms = self.quiet_ms.saturating_add(block_ms);
@@ -61,7 +61,7 @@ impl SilenceDetector {
     }
 }
 
-/// Buffer sampel terbatas dengan penghitung underrun/overrun dan latensi terukur.
+/// Bounded sample buffer with underrun/overrun counters and measured latency.
 #[derive(Debug)]
 pub struct RingBuffer {
     data: VecDeque<f32>,
@@ -84,7 +84,7 @@ impl RingBuffer {
         }
     }
 
-    /// Sampel yang tidak muat dibuang dan dihitung sebagai overrun (tidak diam-diam hilang).
+    /// Samples that do not fit are dropped and counted as overruns (never silently lost).
     pub fn push(&mut self, samples: &[f32]) {
         for &s in samples {
             if self.data.len() >= self.capacity {
@@ -95,7 +95,7 @@ impl RingBuffer {
         }
     }
 
-    /// Mengisi `out`; sisa diisi nol dan dihitung sebagai underrun.
+    /// Fills `out`; the remainder is zero-filled and counted as underruns.
     pub fn pop_into(&mut self, out: &mut [f32]) {
         for o in out.iter_mut() {
             match self.data.pop_front() {
@@ -108,14 +108,14 @@ impl RingBuffer {
         }
     }
 
-    /// Latensi akibat isi buffer saat ini, dalam milidetik.
+    /// Latency caused by the current buffer contents, in milliseconds.
     pub fn latency_ms(&self) -> f32 {
         let frames = self.data.len() as f32 / self.channels.max(1) as f32;
         frames * 1000.0 / self.sample_rate.max(1) as f32
     }
 }
 
-/// Sumber sinus sintetis untuk uji (bukan sinyal radio).
+/// Synthetic sine source for tests (not a radio signal).
 #[derive(Debug, Clone)]
 pub struct SineSource {
     phase: f32,
@@ -152,7 +152,7 @@ mod tests {
     fn half_scale_sine_reads_about_minus_six_dbfs_peak() {
         let r = analyze(&sine(0.5, SR as usize / 10));
         assert!((r.peak_dbfs + 6.02).abs() < 0.2, "{r:?}");
-        // RMS sinus = puncak / sqrt(2): sekitar -9 dBFS.
+        // Sine RMS = peak / sqrt(2): about -9 dBFS.
         assert!((r.rms_dbfs + 9.03).abs() < 0.3, "{r:?}");
         assert!(!r.clipped);
     }
@@ -178,7 +178,7 @@ mod tests {
             assert!(!d.feed(&quiet, 100));
         }
         assert!(d.feed(&quiet, 100));
-        assert!(!d.feed(&loud, 100), "sinyal harus mereset");
+        assert!(!d.feed(&loud, 100), "a signal must reset it");
         assert!(!d.feed(&quiet, 100));
     }
 
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn synthetic_loopback_preserves_signal() {
-        // Sumber -> buffer -> pembaca: level terukur sama dengan sumber.
+        // Source -> buffer -> reader: the measured level equals the source.
         let mut src = SineSource::new(1000.0, SR, 0.5);
         let mut rb = RingBuffer::new(9600, SR, 1);
         let mut block = vec![0.0; 480];

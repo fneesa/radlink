@@ -1,20 +1,23 @@
 # RADLINK
 
-Satu workspace Rust, dua lini produk:
+One Rust workspace, two product lines:
 
-- **Programming**: deteksi kabel USB programming secara pasif dan (kelak) setel radio HT. Desktop Windows (GPUI) dan antarmuka web.
-- **Gateway**: bridge audio/PTT antar radio (VHF ↔ UHF) dengan interlock, watchdog, dan audit. Bukan PBX/SIP/VoIP.
+- **Programming**: passively detects USB programming cables and (later) configures HT radios. Windows desktop app (GPUI) and a web interface.
+- **Gateway**: audio/PTT bridge between radios (VHF ↔ UHF) with interlock, watchdog, and audit. Not a PBX/SIP/VoIP product.
 
-Alur: setel radio di Programming → profil radio → Gateway.
+Flow: configure a radio in Programming → radio profile → Gateway.
 
-## Status jujur
-Semua hasil saat ini berasal dari build dan tes (mock/sintetis). Belum ada kabel, radio, atau soundcard nyata yang diuji. Kompatibilitas tidak diklaim sebelum diuji.
+## Honest status
+Every result so far comes from builds and tests (mock/synthetic). No real cable, radio, or soundcard has been tested. Compatibility is not claimed until it has been tested.
 
-## Perintah
+## Commands
 ```
 cargo test --workspace --exclude radlink-desktop
 cargo run -p radlink-web -- --demo      # Programming (web), http://127.0.0.1:8090
+RADLINK_ADMIN_TOKEN=... RADLINK_OPERATOR_TOKEN=... \
+  cargo run -p radlink-gateway -- --config configs/gateway.example.toml   # Gateway (simulated), http://127.0.0.1:8100
 ```
-`radlink-desktop` (GPUI) hanya dibangun di Windows; unduh `.exe` dari artifact GitHub Actions.
+`radlink-desktop` (GPUI) is only built on Windows; download the `.exe` from the GitHub Actions artifacts.
+The Linux build of the audio layer needs `libasound2-dev` and `pkg-config`.
 
-Dokumentasi: [docs/README.md](docs/README.md).
+Documentation: [docs/README.md](docs/README.md).

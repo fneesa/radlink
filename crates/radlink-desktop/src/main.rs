@@ -1,8 +1,8 @@
-//! Aplikasi desktop RADLINK (Windows) dengan GPUI, di atas `radlink-core`.
+//! RADLINK desktop application (Windows) with GPUI, on top of `radlink-core`.
 //!
-//! Jalankan: `cargo run -p radlink-desktop -- --demo`
+//! Run: `cargo run -p radlink-desktop -- --demo`
 //!
-//! Aplikasi ini hanya menampilkan status. Tidak ada operasi tulis ke perangkat.
+//! This application only displays status. There are no write operations to devices.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,7 +21,7 @@ const STABLE_FOR: Duration = Duration::from_millis(800);
 const UI_TICK: Duration = Duration::from_millis(300);
 const LOG_DIR: &str = "logs";
 
-// Palet gelap sederhana. Warna status dipisah agar mudah diubah.
+// Simple dark palette. Status colours are kept separate so they are easy to change.
 const BG: u32 = 0x14181D;
 const CARD: u32 = 0x1B2026;
 const BORDER: u32 = 0x2C343D;
@@ -55,20 +55,20 @@ impl Render for Dashboard {
             .child(header(snap.mode, &snap.db_version));
 
         body = body.child(section_card(
-            "Sumber perangkat",
+            "Device source",
             div().text_sm().text_color(rgb(MUTED)).child(snap.source_message.clone()),
         ));
 
         if snap.devices.is_empty() {
             let headline = if snap.source_ok {
-                "Menunggu perangkat"
+                "Waiting for device"
             } else {
-                "Sumber tidak tersedia"
+                "Source unavailable"
             };
             let hint = if snap.source_ok {
-                "Colok kabel USB ke komputer. Tidak perlu menekan tombol pada HT."
+                "Plug the USB cable into the computer. No need to press any button on the radio."
             } else {
-                "Deteksi belum dapat berjalan pada mode ini."
+                "Detection cannot run in this mode yet."
             };
             body = body.child(
                 div()
@@ -89,13 +89,13 @@ impl Render for Dashboard {
             body = body.child(device_card(view));
         }
 
-        body.child(section_card("Aktivitas terakhir", journal_list(&journal))).child(
+        body.child(section_card("Recent activity", journal_list(&journal))).child(
             div()
                 .text_xs()
                 .text_color(rgb(MUTED))
                 .child(
-                    "Status \"kemungkinan\" hanya berdasarkan VID/PID chipset dan belum memastikan \
-                     model kabel. Identifikasi radio belum tersedia pada rilis ini.",
+                    "A \"possibly\" status is based only on the chipset VID/PID and does not confirm the \
+                     cable model. Radio identification is not available in this release.",
                 ),
         )
     }
@@ -103,9 +103,9 @@ impl Render for Dashboard {
 
 fn header(mode: &'static str, db_version: &str) -> impl IntoElement {
     let mode_label = if mode == "demo" {
-        "Mode demo (simulasi)"
+        "Demo mode (simulated)"
     } else {
-        "Perangkat nyata"
+        "Real device"
     };
     div()
         .flex()
@@ -123,7 +123,7 @@ fn header(mode: &'static str, db_version: &str) -> impl IntoElement {
 fn journal_list(entries: &[JournalEntry]) -> impl IntoElement {
     let mut list = div().flex().flex_col().gap_1().text_sm().text_color(rgb(MUTED));
     if entries.is_empty() {
-        list = list.child("Belum ada aktivitas.");
+        list = list.child("No activity yet.");
     }
     for entry in entries.iter().take(30) {
         let color = if entry.level == "error" { ERR } else { MUTED };
@@ -155,8 +155,8 @@ fn device_card(view: &DeviceView) -> impl IntoElement {
     let steps = [
         ("USB", &report.usb),
         ("Driver", &report.driver),
-        ("Port COM", &report.port),
-        ("Kabel", &report.cable),
+        ("COM port", &report.port),
+        ("Cable", &report.cable),
         ("Radio", &report.radio),
     ];
 
@@ -184,11 +184,11 @@ fn device_card(view: &DeviceView) -> impl IntoElement {
 
 fn step_box(label: &'static str, step: &StepStatus) -> impl IntoElement {
     let (bg, fg, state_text, detail) = match step {
-        StepStatus::Done { detail } => (OK_BG, OK, "Selesai", detail),
-        StepStatus::Warning { detail } => (WARN_BG, WARN, "Perlu perhatian", detail),
-        StepStatus::Failed { detail } => (ERR_BG, ERR, "Gagal", detail),
-        StepStatus::Pending { detail } => (INFO_BG, MUTED, "Menunggu", detail),
-        StepStatus::NotAvailable { detail } => (INFO_BG, MUTED, "Belum tersedia", detail),
+        StepStatus::Done { detail } => (OK_BG, OK, "Done", detail),
+        StepStatus::Warning { detail } => (WARN_BG, WARN, "Needs attention", detail),
+        StepStatus::Failed { detail } => (ERR_BG, ERR, "Failed", detail),
+        StepStatus::Pending { detail } => (INFO_BG, MUTED, "Pending", detail),
+        StepStatus::NotAvailable { detail } => (INFO_BG, MUTED, "Not available", detail),
     };
 
     div()
@@ -205,7 +205,7 @@ fn step_box(label: &'static str, step: &StepStatus) -> impl IntoElement {
 
 fn main() {
     let demo = std::env::args().any(|a| a == "--demo");
-    let db = CompatDb::bundled().expect("database kompatibilitas bawaan tidak valid");
+    let db = CompatDb::bundled().expect("bundled compatibility database is invalid");
 
     let handle = if demo {
         start(DemoSource::new(), POLL_EVERY, STABLE_FOR)
@@ -214,7 +214,7 @@ fn main() {
     };
     let mode: &'static str = if demo { "demo" } else { "device" };
     let service = Service::new(handle, db, mode, Some(Path::new(LOG_DIR)))
-        .expect("gagal membuka berkas log");
+        .expect("failed to open the log file");
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
@@ -226,7 +226,7 @@ fn main() {
             move |_, cx| {
                 let view = cx.new(|_| Dashboard { service });
 
-                // Polling UI: meminta render ulang berkala agar status dan jurnal tetap segar.
+                // UI polling: requests a periodic re-render so status and journal stay fresh.
                 let weak = view.downgrade();
                 cx.spawn(async move |cx| {
                     loop {
@@ -242,7 +242,7 @@ fn main() {
                 view
             },
         )
-        .expect("gagal membuka jendela RADLINK");
+        .expect("failed to open the RADLINK window");
         cx.activate(true);
     });
 }

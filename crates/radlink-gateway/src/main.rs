@@ -1,7 +1,7 @@
 //! Server gateway RADLINK (Axum + Tokio).
 //!
-//! PENTING: adapter PTT fisik belum ada. Server hanya memakai `MockPtt` dan menandai semuanya
-//! sebagai `simulated`. Tidak ada transmisi RF. Server menolak start untuk `controlled_bridge`.
+//! IMPORTANT: there is no physical PTT adapter yet. The server only uses `MockPtt` and labels everything
+//! as `simulated`. There is no RF transmission. The server refuses to start for `controlled_bridge`.
 //!
 //! Jalankan: RADLINK_ADMIN_TOKEN=... RADLINK_OPERATOR_TOKEN=... \
 //!   cargo run -p radlink-gateway -- --config configs/gateway.toml [--addr 127.0.0.1:8100]
@@ -42,7 +42,7 @@ struct Core {
 impl Core {
     fn from_config(cfg: &GatewayConfig) -> Result<Self, String> {
         if cfg.bridge_mode == BridgeMode::ControlledBridge {
-            return Err("controlled_bridge ditolak: adapter PTT fisik belum ada (hanya simulasi)".into());
+            return Err("controlled_bridge refused: no physical PTT adapter exists yet (simulation only)".into());
         }
         let radios = cfg
             .radios
@@ -51,13 +51,13 @@ impl Core {
             .collect();
         let mut fleet = Fleet::new(radios);
         if let InterlockConfig::Simultaneous { rf_evidence } = &cfg.interlock {
-            let policy = InterlockPolicy::simultaneous(rf_evidence).ok_or("bukti RF kosong")?;
+            let policy = InterlockPolicy::simultaneous(rf_evidence).ok_or("RF evidence is empty")?;
             fleet.set_policy(policy);
         }
         let mode = match cfg.bridge_mode {
             BridgeMode::MonitorOnly => Mode::MonitorOnly,
             BridgeMode::SimulatedBridge => Mode::SimulatedBridge,
-            BridgeMode::ControlledBridge => unreachable!("ditolak di atas"),
+            BridgeMode::ControlledBridge => unreachable!("refused above"),
         };
         let rules = cfg
             .bridges
@@ -123,7 +123,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Perbandingan waktu-konstan untuk token.
+/// Constant-time comparison for tokens.
 fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut diff = (a.len() ^ b.len()) as u8;
@@ -144,22 +144,22 @@ fn authorize(app: &AppState, headers: &HeaderMap, min: Role) -> Result<Role, Api
     } else if same(token, &app.tokens.operator) {
         Role::Operator
     } else {
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "token tidak valid".into()));
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid token".into()));
     };
     if role < min {
-        return Err(ApiError(StatusCode::FORBIDDEN, "peran tidak cukup".into()));
+        return Err(ApiError(StatusCode::FORBIDDEN, "insufficient role".into()));
     }
     Ok(role)
 }
 
-/// Endpoint kontrol: autentikasi, rate limit, dan nama operator wajib (untuk audit).
+/// Control endpoint: authentication, rate limit, and a mandatory operator name (for audit).
 fn control_auth(app: &AppState, headers: &HeaderMap) -> Result<Authorization, ApiError> {
     authorize(app, headers, Role::Operator)?;
     if !lock(&app.limiter).allow(Instant::now()) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "terlalu banyak perintah kontrol".into()));
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many control commands".into()));
     }
     let name = headers.get("x-operator").and_then(|v| v.to_str().ok()).unwrap_or("");
-    Authorization::new(name).ok_or(ApiError(StatusCode::BAD_REQUEST, "header X-Operator wajib untuk perintah kontrol".into()))
+    Authorization::new(name).ok_or(ApiError(StatusCode::BAD_REQUEST, "the X-Operator header is required for control commands".into()))
 }
 
 fn state_text(s: &PttState) -> String {
@@ -217,9 +217,9 @@ async fn audit(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         .iter()
         .map(|e| {
             let event = match &e.event {
-                AuditEvent::Asserted { operator } => format!("TX oleh {operator}"),
-                AuditEvent::Released(r) => format!("dilepas ({r:?})"),
-                AuditEvent::Denied(d) => format!("ditolak ({d:?})"),
+                AuditEvent::Asserted { operator } => format!("TX by {operator}"),
+                AuditEvent::Released(r) => format!("released ({r:?})"),
+                AuditEvent::Denied(d) => format!("denied ({d:?})"),
                 AuditEvent::Fault(m) => format!("fault: {m}"),
             };
             json!({ "t_ms": e.at.saturating_duration_since(app.started).as_millis() as u64, "radio": e.radio.0, "event": event })
@@ -237,7 +237,7 @@ fn resolution_json(devs: &[radlink_audio::devices::DeviceInfo], sel: &radlink_co
     }
 }
 
-/// Perangkat audio yang terlihat oleh sistem dan hasil pencocokan per radio. Tidak membuka stream.
+/// Audio devices visible to the system and the match result per radio. Does not open a stream.
 async fn audio_devices(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     use radlink_audio::devices::{Direction, list_devices};
     authorize(&app, &headers, Role::Operator)?;
@@ -277,7 +277,7 @@ async fn tx_request(State(app): State<AppState>, headers: HeaderMap, Json(req): 
     let mut core = lock(&app.core);
     match core.fleet.request_tx(RadioId(req.radio), Instant::now(), &auth) {
         Ok(()) => Ok(Json(json!({ "ok": true, "backend": "simulated" }))),
-        Err(d) => Err(ApiError(StatusCode::CONFLICT, format!("ditolak: {d:?}"))),
+        Err(d) => Err(ApiError(StatusCode::CONFLICT, format!("denied: {d:?}"))),
     }
 }
 
@@ -299,7 +299,7 @@ struct SimRx {
     active: bool,
 }
 
-/// Menyuntik status RX tiruan untuk menguji bridge. Hanya ada karena backend simulasi.
+/// Injects a mock RX status to test the bridge. It exists only because the backend is simulated.
 async fn sim_rx(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<SimRx>) -> ApiResult {
     control_auth(&app, &headers)?;
     let mut guard = lock(&app.core);
@@ -335,17 +335,17 @@ fn router(app: AppState) -> Router {
 }
 
 fn read_token(name: &str) -> Result<String, String> {
-    let v = std::env::var(name).map_err(|_| format!("variabel lingkungan {name} belum diatur"))?;
+    let v = std::env::var(name).map_err(|_| format!("environment variable {name} is not set"))?;
     if v.len() < MIN_TOKEN_LEN {
-        return Err(format!("{name} terlalu pendek (minimal {MIN_TOKEN_LEN} karakter)"));
+        return Err(format!("{name} is too short (minimum {MIN_TOKEN_LEN} characters)"));
     }
     Ok(v)
 }
 
 fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
-    // Metode PTT apa pun selain unverified belum punya adapter nyata.
+    // Any PTT method other than unverified has no real adapter yet.
     if cfg.radios.iter().any(|r| r.ptt != PttMethod::Unverified) {
-        return Err("metode PTT fisik dipilih tetapi adapter fisik belum ada".into());
+        return Err("a physical PTT method was chosen but no physical adapter exists yet".into());
     }
     let tokens = Tokens { admin: read_token(&cfg.auth.admin_token_env)?, operator: read_token(&cfg.auth.operator_token_env)? };
     let core = Core::from_config(&cfg)?;
@@ -368,18 +368,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let addr: SocketAddr = arg("--addr", "127.0.0.1:8100").parse()?;
 
     let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("tidak bisa membaca {path}: {e} (salin configs/gateway.example.toml dan sesuaikan)"))?;
+        .map_err(|e| format!("cannot read {path}: {e} (copy configs/gateway.example.toml and adjust it)"))?;
     let cfg = radlink_config::parse(&text).map_err(|e| match e {
-        radlink_config::ConfigError::Parse(m) => format!("konfigurasi tidak terbaca: {m}"),
+        radlink_config::ConfigError::Parse(m) => format!("configuration could not be parsed: {m}"),
         radlink_config::ConfigError::Invalid(issues) => {
             let lines: Vec<String> = issues.iter().map(|i| format!("  - {}: {}", i.path, i.message)).collect();
-            format!("konfigurasi tidak valid:\n{}", lines.join("\n"))
+            format!("invalid configuration:\n{}", lines.join("\n"))
         }
     })?;
     let app = build_state(cfg)?;
     let core = app.core.clone();
 
-    // Watchdog PTT berjalan di luar permintaan HTTP.
+    // The PTT watchdog runs independently of HTTP requests.
     let wd = core.clone();
     tokio::spawn(async move {
         let mut iv = tokio::time::interval(Duration::from_millis(200));
@@ -390,13 +390,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("RADLINK gateway (SIMULASI, tanpa radio nyata) di http://{addr}");
+    println!("RADLINK gateway (SIMULATED, no real radio) at http://{addr}");
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
-    // Shutdown selalu melepas semua PTT.
+    // Shutdown always releases every PTT.
     lock(&core).fleet.shutdown(Instant::now());
     Ok(())
 }
@@ -457,7 +457,7 @@ mod tests {
     async fn status_requires_valid_token_and_is_labelled_simulated() {
         let app = app_with(|_| {});
         assert_eq!(call(&app, "GET", "/api/status", None, None, None).await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(call(&app, "GET", "/api/status", Some("salah"), None, None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, "GET", "/api/status", Some("wrong"), None, None).await.0, StatusCode::UNAUTHORIZED);
         let (s, v) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["backend"], "simulated");
@@ -473,7 +473,7 @@ mod tests {
         let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("budi"), Some(b)).await;
         assert_eq!(s, StatusCode::OK);
         let (_, audit) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
-        assert!(audit.as_array().unwrap().iter().any(|e| e["event"] == "TX oleh budi"));
+        assert!(audit.as_array().unwrap().iter().any(|e| e["event"] == "TX by budi"));
     }
 
     #[tokio::test]
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(call(&app, "GET", "/api/audio/devices", None, None, None).await.0, StatusCode::UNAUTHORIZED);
         let (s, v) = call(&app, "GET", "/api/audio/devices", Some(OPER), None, None).await;
         if s == StatusCode::OK {
-            // Pemilih contoh masih placeholder, jadi tidak boleh ada yang "found".
+            // The example selectors are still placeholders, so nothing may be "found".
             assert_eq!(v["radios"].as_array().unwrap().len(), 2);
             assert_eq!(v["radios"][0]["audio_in"]["status"], "not_found");
         } else {
@@ -515,7 +515,7 @@ mod tests {
         let (s, v) = call(&app, "GET", "/api/config", Some(ADMIN), None, None).await;
         assert_eq!(s, StatusCode::OK);
         assert!(v.to_string().contains("RADLINK_ADMIN_TOKEN"));
-        assert!(!v.to_string().contains(ADMIN), "nilai token tidak boleh bocor");
+        assert!(!v.to_string().contains(ADMIN), "the token value must not leak");
     }
 
     #[tokio::test]

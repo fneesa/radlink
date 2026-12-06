@@ -1,26 +1,26 @@
-//! Model domain netral merek untuk tahap 1 (deteksi USB, kabel, dan status).
+//! Brand-neutral domain model for stage 1 (USB detection, cable, and status).
 //!
-//! Modul ini tidak melakukan I/O dan tidak menyimpan database. Hasil identifikasi kabel
-//! diterima sebagai input dari lapisan kompatibilitas (`radlink-compat`).
+//! This module performs no I/O and stores no database. Cable identification results
+//! are received as input from the compatibility layer (`radlink-compat`).
 
 use serde::Serialize;
 
-/// Satu perangkat USB yang sedang terhubung, sebagaimana dilaporkan sumber perangkat.
+/// A connected USB device, as reported by the device source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UsbDeviceInfo {
-    /// ID instans unik dari OS (mis. `USB\VID_1A86&PID_7523\...`).
+    /// Unique OS instance ID (e.g. `USB\VID_1A86&PID_7523\...`).
     pub instance_id: String,
     pub vid: u16,
     pub pid: u16,
     pub serial: Option<String>,
     pub description: String,
-    /// Nama COM port bila driver membuatnya, mis. `COM3`.
+    /// COM port name if the driver created one, e.g. `COM3`.
     pub com_port: Option<String>,
-    /// Kode masalah Device Manager; `None` berarti tidak ada masalah yang dilaporkan.
+    /// Device Manager problem code; `None` means no problem was reported.
     pub problem_code: Option<u32>,
 }
 
-/// Tingkat keyakinan identifikasi. Bukan boolean.
+/// Identification confidence level. Not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
@@ -29,7 +29,7 @@ pub enum Confidence {
     High,
 }
 
-/// Status satu tahap deteksi.
+/// Status of a single detection step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum StepStatus {
@@ -37,11 +37,11 @@ pub enum StepStatus {
     Warning { detail: String },
     Failed { detail: String },
     Pending { detail: String },
-    /// Tahap ini belum tersedia di rilis saat ini (mis. identifikasi radio, tahap 2).
+    /// This step is not available in the current release (e.g. radio identification, stage 2).
     NotAvailable { detail: String },
 }
 
-/// Hasil evaluasi lengkap untuk satu perangkat USB.
+/// Full evaluation result for one USB device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetectionReport {
     pub instance_id: String,
@@ -50,23 +50,23 @@ pub struct DetectionReport {
     pub port: StepStatus,
     pub cable: StepStatus,
     pub radio: StepStatus,
-    /// Ringkasan satu baris untuk label utama.
+    /// One-line summary for the main label.
     pub summary: String,
 }
 
-/// Hasil identifikasi kabel dari database kompatibilitas.
+/// Cable identification result from the compatibility database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CableIdentification {
-    /// VID/PID tidak ada di database.
+    /// VID/PID is not in the database.
     Unknown,
-    /// Hanya chipset yang dikenali. Kabel belum dapat dipastikan.
+    /// Only the chipset is recognised. The cable cannot be confirmed yet.
     ChipsetOnly {
         chipset_id: String,
         chipset_name: String,
         confidence: Confidence,
     },
-    /// Kabel dikenali dari entri database yang berbukti.
+    /// Cable recognised from a database entry that has evidence.
     Identified {
         cable_id: String,
         cable_name: String,
@@ -74,7 +74,7 @@ pub enum CableIdentification {
     },
 }
 
-/// Evaluasi satu perangkat menjadi laporan bertahap. Tidak pernah mengirim byte ke perangkat.
+/// Evaluates one device into a step-by-step report. Never sends bytes to the device.
 pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> DetectionReport {
     let usb = StepStatus::Done {
         detail: format!("VID {:04X} PID {:04X}", device.vid, device.pid),
@@ -83,22 +83,22 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
     let (driver, port) = match device.problem_code {
         Some(code) => (
             StepStatus::Failed {
-                detail: format!("Driver bermasalah (kode {code}). Periksa driver chipset."),
+                detail: format!("Driver problem (code {code}). Check the chipset driver."),
             },
             StepStatus::Pending {
-                detail: "Menunggu driver".into(),
+                detail: "Waiting for driver".into(),
             },
         ),
         None => {
             let driver = StepStatus::Done {
-                detail: "Tidak ada masalah yang dilaporkan".into(),
+                detail: "No problem reported".into(),
             };
             let port = match &device.com_port {
                 Some(name) => StepStatus::Done {
                     detail: format!("Port {name}"),
                 },
                 None => StepStatus::Warning {
-                    detail: "Tidak ada COM port untuk perangkat ini".into(),
+                    detail: "No COM port for this device".into(),
                 },
             };
             (driver, port)
@@ -107,12 +107,12 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
 
     let cable_step = if device.problem_code.is_some() {
         StepStatus::Pending {
-            detail: "Menunggu driver".into(),
+            detail: "Waiting for driver".into(),
         }
     } else {
         match cable {
             CableIdentification::Unknown => StepStatus::Warning {
-                detail: "Kabel belum dikenal".into(),
+                detail: "Cable not recognised".into(),
             },
             CableIdentification::ChipsetOnly {
                 chipset_name,
@@ -120,7 +120,7 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
                 ..
             } => StepStatus::Warning {
                 detail: format!(
-                    "Kemungkinan chipset {chipset_name} (keyakinan {}). Kabel belum dapat dipastikan.",
+                    "Possibly a {chipset_name} chipset (confidence {}). The cable cannot be confirmed yet.",
                     confidence_label(*confidence)
                 ),
             },
@@ -130,7 +130,7 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
                 ..
             } => StepStatus::Done {
                 detail: format!(
-                    "Kabel {cable_name} (keyakinan {})",
+                    "Cable {cable_name} (confidence {})",
                     confidence_label(*confidence)
                 ),
             },
@@ -138,7 +138,7 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
     };
 
     let radio = StepStatus::NotAvailable {
-        detail: "Identifikasi radio belum tersedia (tahap 2)".into(),
+        detail: "Radio identification not available yet (stage 2)".into(),
     };
 
     let summary = summarize(&usb, &driver, &port, &cable_step, cable);
@@ -156,9 +156,9 @@ pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> Detectio
 
 fn confidence_label(c: Confidence) -> &'static str {
     match c {
-        Confidence::Low => "rendah",
-        Confidence::Medium => "sedang",
-        Confidence::High => "tinggi",
+        Confidence::Low => "low",
+        Confidence::Medium => "medium",
+        Confidence::High => "high",
     }
 }
 
@@ -170,21 +170,21 @@ fn summarize(
     cable: &CableIdentification,
 ) -> String {
     if matches!(driver, StepStatus::Failed { .. }) {
-        return "Driver bermasalah — lihat petunjuk".into();
+        return "Driver problem — see instructions".into();
     }
     if matches!(port, StepStatus::Warning { .. }) {
-        return "USB terdeteksi, port COM belum tersedia".into();
+        return "USB detected, COM port not available yet".into();
     }
     if let CableIdentification::Identified { cable_name, .. } = cable {
-        return format!("Kabel {cable_name} teridentifikasi — radio belum diidentifikasi");
+        return format!("Cable {cable_name} identified — radio not yet identified");
     }
-    if matches!(cable_step, StepStatus::Warning { detail } if detail.starts_with("Kemungkinan")) {
-        return "Kabel kemungkinan terdeteksi — belum dapat dipastikan".into();
+    if matches!(cable_step, StepStatus::Warning { detail } if detail.starts_with("Possibly")) {
+        return "Cable possibly detected — cannot be confirmed yet".into();
     }
     if matches!(usb, StepStatus::Done { .. }) {
-        return "Perangkat terdeteksi, kabel belum dikenal".into();
+        return "Device detected, cable not recognised".into();
     }
-    "Menunggu perangkat".into()
+    "Waiting for device".into()
 }
 
 #[cfg(test)]
@@ -215,20 +215,20 @@ mod tests {
     fn chipset_only_is_reported_as_possible_never_certain() {
         let report = evaluate(&device(0x1A86, 0x7523, Some("COM3"), None), &chipset_only());
         assert!(matches!(report.cable, StepStatus::Warning { .. }));
-        assert!(report.summary.starts_with("Kabel kemungkinan"));
+        assert!(report.summary.starts_with("Cable possibly"));
     }
 
     #[test]
     fn identified_cable_is_done_but_radio_still_not_available() {
         let cable = CableIdentification::Identified {
             cable_id: "c1".into(),
-            cable_name: "Kabel Uji".into(),
+            cable_name: "Test Cable".into(),
             confidence: Confidence::Medium,
         };
         let report = evaluate(&device(0x1A86, 0x7523, Some("COM3"), None), &cable);
         assert!(matches!(report.cable, StepStatus::Done { .. }));
         assert!(matches!(report.radio, StepStatus::NotAvailable { .. }));
-        assert!(report.summary.contains("radio belum diidentifikasi"));
+        assert!(report.summary.contains("radio not yet identified"));
     }
 
     #[test]
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(
             report.cable,
             StepStatus::Warning {
-                detail: "Kabel belum dikenal".into()
+                detail: "Cable not recognised".into()
             }
         );
     }
@@ -248,14 +248,14 @@ mod tests {
         assert!(matches!(report.driver, StepStatus::Failed { .. }));
         assert!(matches!(report.port, StepStatus::Pending { .. }));
         assert!(matches!(report.cable, StepStatus::Pending { .. }));
-        assert_eq!(report.summary, "Driver bermasalah — lihat petunjuk");
+        assert_eq!(report.summary, "Driver problem — see instructions");
     }
 
     #[test]
     fn missing_com_port_is_a_warning_not_a_success() {
         let report = evaluate(&device(0x10C4, 0xEA60, None, None), &CableIdentification::Unknown);
         assert!(matches!(report.port, StepStatus::Warning { .. }));
-        assert_eq!(report.summary, "USB terdeteksi, port COM belum tersedia");
+        assert_eq!(report.summary, "USB detected, COM port not available yet");
     }
 
     #[test]

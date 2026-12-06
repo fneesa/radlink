@@ -1,11 +1,11 @@
-//! Lapisan audio gateway: enumerasi perangkat (CPAL), pemilihan perangkat yang stabil,
-//! analisis level, deteksi clipping/senyap, buffer berukur latensi, dan sumber uji sintetis.
+//! Gateway audio layer: device enumeration (CPAL), stable device selection,
+//! level analysis, clipping/silence detection, latency-measured buffering, and a synthetic test source.
 //!
-//! Catatan keterbatasan:
-//! - Pemilihan lewat `by_path`/`usb_serial` hanya mencocokkan ID/alamat yang dilaporkan CPAL.
-//!   Belum diuji dengan soundcard USB nyata (tidak ada di mesin pengembangan).
-//! - Belum ada stream capture/playback ke radio. Yang ada: enumerasi, analisis, dan uji
-//!   loopback sintetis. Tidak ada suara yang dikirim ke perangkat mana pun.
+//! Limitations:
+//! - Selection by `by_path`/`usb_serial` only matches the ID/address reported by CPAL.
+//!   Not yet tested with a real USB soundcard (none on the development machine).
+//! - There is no capture/playback stream to a radio yet. What exists: enumeration, analysis, and a
+//!   synthetic loopback test. No sound is sent to any device.
 
 pub mod analysis;
 pub mod devices;

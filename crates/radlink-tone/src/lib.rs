@@ -1,16 +1,16 @@
-//! AutoTone Sync Mode A: normalisasi dan pembandingan nada CTCSS/DCS dari data konfigurasi.
+//! AutoTone Sync Mode A: normalisation and comparison of CTCSS/DCS tones from configuration data.
 //!
-//! Logika murni, tanpa I/O. Tidak pernah "menebak" nada: nilai yang bukan nada standar
-//! ditandai `Unverifiable`, kecuali selisihnya hanya pembulatan 0,1 Hz.
+//! Pure logic, no I/O. It never "guesses" a tone: a value that is not a standard tone
+//! is flagged `Unverifiable`, unless it differs only by 0.1 Hz rounding.
 //!
-//! CATATAN: tabel di bawah adalah tabel referensi umum (EIA CTCSS, kode DCS standar) dan
-//! perlu diverifikasi terhadap dokumentasi tiap model radio sebelum dipakai untuk menulis.
+//! NOTE: the tables below are general reference tables (EIA CTCSS, standard DCS codes) and
+//! must be verified against each radio model's documentation before being used for writing.
 
 use std::fmt;
 
 use serde::Serialize;
 
-/// Nada CTCSS standar dalam satuan 0,1 Hz.
+/// Standard CTCSS tones in units of 0.1 Hz.
 pub const CTCSS_TABLE: &[u16] = &[
     670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148,
     1188, 1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738,
@@ -18,7 +18,7 @@ pub const CTCSS_TABLE: &[u16] = &[
     2418, 2503, 2541,
 ];
 
-/// Kode DCS (tiga digit oktal, ditulis sebagai angka desimal dari digitnya, mis. 023 -> 23).
+/// DCS code (three octal digits, written as the decimal number of its digits, e.g. 023 -> 23).
 pub const DCS_TABLE: &[u16] = &[
     23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125,
     131, 132, 134, 143, 145, 152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243,
@@ -32,7 +32,7 @@ pub const DCS_TABLE: &[u16] = &[
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Tone {
     None,
-    /// Frekuensi dalam 0,1 Hz (88,5 Hz = 885).
+    /// Frequency in 0.1 Hz units (88.5 Hz = 885).
     Ctcss { deci_hz: u16 },
     Dcs { code: u16, inverted: bool },
 }
@@ -46,8 +46,8 @@ pub enum ToneError {
 impl fmt::Display for ToneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(s) => write!(f, "format nada tidak valid: {s}"),
-            Self::NotStandard(s) => write!(f, "bukan nada standar: {s}"),
+            Self::Invalid(s) => write!(f, "invalid tone format: {s}"),
+            Self::NotStandard(s) => write!(f, "not a standard tone: {s}"),
         }
     }
 }
@@ -75,7 +75,7 @@ pub fn parse(input: &str) -> Result<Tone, ToneError> {
 
     let t = lower.strip_prefix("dcs").map(str::trim).unwrap_or(&lower);
     let dcs_text = t.strip_prefix('d').unwrap_or(t);
-    // DCS: tiga digit oktal diikuti N/I.
+    // DCS: three octal digits followed by N/I.
     let is_dcs_shape = dcs_text.len() == 4
         && dcs_text[..3].bytes().all(|b| b.is_ascii_digit())
         && matches!(dcs_text.as_bytes()[3], b'n' | b'i');
@@ -109,14 +109,14 @@ pub fn parse(input: &str) -> Result<Tone, ToneError> {
     Ok(Tone::Ctcss { deci_hz })
 }
 
-/// Hasil normalisasi: nada standar plus catatan bila nilai dibulatkan.
+/// Normalisation result: the standard tone plus a note if the value was rounded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Normalized {
     pub tone: Tone,
     pub note: Option<String>,
 }
 
-/// Menormalkan ke nada standar. CTCSS hanya dibulatkan bila selisihnya <= 0,1 Hz.
+/// Normalises to a standard tone. CTCSS is only rounded if the difference is <= 0.1 Hz.
 pub fn normalize(tone: Tone) -> Result<Normalized, ToneError> {
     match tone {
         Tone::None => Ok(Normalized { tone, note: None }),
@@ -131,7 +131,7 @@ pub fn normalize(tone: Tone) -> Result<Normalized, ToneError> {
             match near {
                 Some(t) => Ok(Normalized {
                     tone: Tone::Ctcss { deci_hz: t },
-                    note: Some(format!("{tone} dibulatkan ke {}", Tone::Ctcss { deci_hz: t })),
+                    note: Some(format!("{tone} rounded to {}", Tone::Ctcss { deci_hz: t })),
                 }),
                 None => Err(ToneError::NotStandard(tone.to_string())),
             }
@@ -151,19 +151,19 @@ pub fn normalize(tone: Tone) -> Result<Normalized, ToneError> {
 pub enum SyncOutcome {
     InSync { note: Option<String> },
     OutOfSync { reason: String },
-    /// Salah satu sisi tidak dapat dinormalkan; tidak dinyatakan sinkron maupun tidak.
+    /// One side could not be normalised; it is declared neither in sync nor out of sync.
     Unverifiable { reason: String },
 }
 
-/// Mode A: membandingkan nada dua sisi (mis. TX radio A vs RX radio B) setelah normalisasi.
+/// Mode A: compares the tones of two sides (e.g. TX of radio A vs RX of radio B) after normalisation.
 pub fn sync_mode_a(a: Tone, b: Tone) -> SyncOutcome {
     let na = match normalize(a) {
         Ok(n) => n,
-        Err(e) => return SyncOutcome::Unverifiable { reason: format!("sisi A: {e}") },
+        Err(e) => return SyncOutcome::Unverifiable { reason: format!("side A: {e}") },
     };
     let nb = match normalize(b) {
         Ok(n) => n,
-        Err(e) => return SyncOutcome::Unverifiable { reason: format!("sisi B: {e}") },
+        Err(e) => return SyncOutcome::Unverifiable { reason: format!("side B: {e}") },
     };
     if na.tone == nb.tone {
         let note = match (na.note, nb.note) {
@@ -173,7 +173,7 @@ pub fn sync_mode_a(a: Tone, b: Tone) -> SyncOutcome {
         SyncOutcome::InSync { note }
     } else {
         SyncOutcome::OutOfSync {
-            reason: format!("{} tidak sama dengan {}", na.tone, nb.tone),
+            reason: format!("{} does not equal {}", na.tone, nb.tone),
         }
     }
 }
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn rejects_garbage_and_non_octal() {
         for s in ["abc", "88.55", "D089N", "-5", "1.2.3", "D02N"] {
-            assert!(parse(s).is_err(), "{s} harusnya ditolak");
+            assert!(parse(s).is_err(), "{s} should be rejected");
         }
     }
 

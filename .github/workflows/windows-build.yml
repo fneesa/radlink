@@ -25,11 +25,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Test (tanpa desktop)
+      - name: Test (without desktop)
         run: cargo test --workspace --exclude radlink-desktop
       - name: Build release
         run: cargo build --release -p radlink-desktop -p radlink-web
-      - name: Kumpulkan hasil
+      - name: Collect results
         shell: bash
         run: |
           mkdir dist
@@ -39,7 +39,7 @@ jobs:
         with:
           name: radlink-windows
           path: dist/*
-      - name: Rilis (hanya untuk tag v*)
+      - name: Release (only for v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:

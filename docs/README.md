@@ -1,25 +1,25 @@
-# Dokumentasi RADLINK
+# RADLINK Documentation
 
-Satu repo, satu workspace, dua lini produk (keputusan G-01..G-04). Alur: radio disetel di **Programming**, lalu diarahkan ke **Gateway**.
+One repo, one workspace, two product lines (decisions G-01..G-05). Flow: a radio is configured in **Programming**, then pointed at the **Gateway**.
 
-## Programming (setel radio; Windows + Linux via web)
-Status: Tahap 1 selesai dan terbukti hanya di build/tes; belum diuji dengan kabel/radio nyata.
+## Programming (configure radios; Windows desktop + web on Linux/Windows)
+Status: stage 1 is built and tested only with mocks and build checks; it has not been run with a real cable or radio.
 
-| Dokumen | Isi |
+| Document | Contents |
 |---|---|
-| [00 — PRD dan ringkasan](programming/00-prd-ringkasan.md) | Tujuan, lingkup, requirement, fakta vs hipotesis |
-| [01 — Arsitektur dan alur deteksi](programming/01-arsitektur-dan-alur-deteksi.md) | Komponen, sequence One-Plug, workspace (rekomendasi framework di sini sudah usang: kini GPUI) |
-| [02 — Skema Compatibility Database](programming/02-skema-compatibility-database.md) | Entitas, field, aturan status |
-| [03 — Kontrak trait Rust](programming/03-kontrak-trait.md) | Sketsa trait |
-| [04 — Rencana pengujian](programming/04-rencana-pengujian.md) | Unit, mock, HIL, kriteria lulus |
-| [05 — Risiko dan keputusan](programming/05-risiko-keputusan.md) | Keputusan, pertanyaan terbuka, risiko |
+| [00 — PRD and summary](programming/00-prd-summary.md) | Goals, scope, requirements, facts vs hypotheses |
+| [01 — Architecture and detection flow](programming/01-architecture-and-detection-flow.md) | Components, One-Plug sequence, state machine, workspace, framework evaluation (GPUI chosen) |
+| [02 — Compatibility database schema](programming/02-compatibility-database-schema.md) | Entities, fields, status rules |
+| [03 — Rust trait contracts](programming/03-trait-contracts.md) | Interface sketches |
+| [04 — Test plan](programming/04-test-plan.md) | Unit, mock, HIL, pass criteria |
+| [05 — Risks and decisions](programming/05-risks-and-decisions.md) | Decisions, open questions, risks |
 
-## Gateway (bridge VHF/UHF, base station; Linux + Windows)
-Status: Tahap 1 (logika + mock). Tidak ada integrasi hardware.
+## Gateway (VHF/UHF bridge, base station; Linux + Windows)
+Status: stage 1 (logic + mocks + a simulated server). No hardware integration.
 
-| Dokumen | Isi |
+| Document | Contents |
 |---|---|
-| [DECISIONS](gateway/DECISIONS.md) | Keputusan terkunci, dampak lintas-OS, status |
-| [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Audit Tahap 0: fakta, asumsi, blocker |
+| [DECISIONS](gateway/DECISIONS.md) | Locked decisions, cross-OS impact, status |
+| [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Stage 0 audit: facts, assumptions, blockers |
 
-Prinsip bersama: deteksi/probe pasif, status jujur, kompatibilitas hanya berdasarkan bukti uji, tidak ada TX otomatis.
+Shared principles: passive detection/probing, honest status, compatibility only from test evidence, no automatic TX.

@@ -1,15 +1,15 @@
-//! Kontrol PTT gateway: state per radio, watchdog, interlock antar-radio, fail-safe, audit.
+//! Gateway PTT control: per-radio state, watchdog, inter-radio interlock, fail-safe, audit.
 //!
-//! Hanya logika dan antarmuka `PttLine`. Implementasi perangkat keras (GPIO/serial/HID) belum ada
-//! karena metode PTT FC10 PRO belum terverifikasi (lihat docs/gateway/HARDWARE-VERIFICATION.md).
-//! Semua uji memakai `MockPtt` (sintetis, bukan bukti hardware).
+//! Logic and the `PttLine` interface only. The hardware implementation (GPIO/serial/HID) does not exist yet
+//! because the FC10 PRO PTT method is unverified (see docs/gateway/HARDWARE-VERIFICATION.md).
+//! All tests use `MockPtt` (synthetic, not hardware evidence).
 //!
-//! Aturan keselamatan yang ditegakkan di sini:
-//! - PTT dilepas saat controller dibuat (startup) dan saat `Drop`/`shutdown`;
-//! - TX hanya dengan `Authorization` operator; tidak ada TX otomatis;
-//! - batas waktu TX (watchdog) dan lepas darurat;
-//! - default interlock eksklusif: hanya satu radio boleh TX. TX simultan hanya dengan
-//!   `RfVerification` eksplisit (bukti verifikasi RF tertulis).
+//! Safety rules enforced here:
+//! - PTT is released when the controller is created (startup) and on `Drop`/`shutdown`;
+//! - TX only with an operator `Authorization`; there is no automatic TX;
+//! - a TX time limit (watchdog) and emergency release;
+//! - the default interlock is exclusive: only one radio may TX. Simultaneous TX only with an explicit
+//!   `RfVerification` (written RF verification evidence).
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ pub enum PttError {
     Io(String),
 }
 
-/// Jalur PTT fisik (atau mock). `set(false)` harus selalu aman dipanggil.
+/// A physical PTT line (or mock). `set(false)` must always be safe to call.
 pub trait PttLine: Send {
     fn set(&mut self, on: bool) -> Result<(), PttError>;
 }
@@ -35,7 +35,7 @@ pub enum PttState {
     Disconnected,
 }
 
-/// Izin operator untuk TX. Tidak bisa dibuat dengan nama kosong.
+/// Operator authorisation for TX. It cannot be created with an empty name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorization(String);
 
@@ -89,12 +89,12 @@ pub struct PttController<L: PttLine> {
 }
 
 impl<L: PttLine> PttController<L> {
-    /// Membuat controller dan memastikan PTT lepas. Bila gagal melepas, state `Fault`.
+    /// Creates the controller and makes sure PTT is released. If releasing fails, the state is `Fault`.
     pub fn new(id: RadioId, mut line: L, max_tx: Duration) -> Self {
         let state = match line.set(false) {
             Ok(()) => PttState::Idle,
             Err(PttError::Disconnected) => PttState::Disconnected,
-            Err(e) => PttState::Fault(format!("gagal melepas saat startup: {e:?}")),
+            Err(e) => PttState::Fault(format!("failed to release at startup: {e:?}")),
         };
         Self { id, line, state, max_tx }
     }
@@ -119,16 +119,16 @@ impl<L: PttLine> PttController<L> {
                 Ok(())
             }
             Err(e) => {
-                // Gagal di tengah: coba lepas, tandai fault.
+                // Failed midway: try to release, mark a fault.
                 let _ = self.line.set(false);
-                let msg = format!("gagal assert: {e:?}");
+                let msg = format!("failed to assert: {e:?}");
                 self.state = PttState::Fault(msg.clone());
                 Err(AuditEvent::Fault(msg))
             }
         }
     }
 
-    /// Melepas PTT. Selalu mencoba menulis `false`, apa pun state-nya.
+    /// Releases PTT. Always tries to write `false`, whatever the state.
     fn release_ptt(&mut self) -> Result<(), AuditEvent> {
         match self.line.set(false) {
             Ok(()) => {
@@ -139,17 +139,17 @@ impl<L: PttLine> PttController<L> {
             }
             Err(PttError::Disconnected) => {
                 self.state = PttState::Disconnected;
-                Err(AuditEvent::Fault("terputus saat melepas PTT".into()))
+                Err(AuditEvent::Fault("disconnected while releasing PTT".into()))
             }
             Err(e) => {
-                let msg = format!("PTT mungkin macet, gagal melepas: {e:?}");
+                let msg = format!("PTT may be stuck, failed to release: {e:?}");
                 self.state = PttState::Fault(msg.clone());
                 Err(AuditEvent::Fault(msg))
             }
         }
     }
 
-    /// Pulih dari Fault/Disconnected hanya jika pelepasan berhasil.
+    /// Recovers from Fault/Disconnected only if the release succeeds.
     pub fn recover(&mut self) -> bool {
         if self.line.set(false).is_ok() {
             self.state = PttState::Idle;
@@ -166,7 +166,7 @@ impl<L: PttLine> Drop for PttController<L> {
     }
 }
 
-/// Bukti tertulis bahwa TX simultan sudah diverifikasi (jalur RF, radio, instalasi).
+/// Written evidence that simultaneous TX has been verified (RF path, radios, installation).
 #[derive(Debug, Clone)]
 pub struct RfVerification {
     pub evidence: String,
@@ -174,20 +174,20 @@ pub struct RfVerification {
 
 #[derive(Debug, Clone)]
 pub enum InterlockPolicy {
-    /// Default pilot: hanya satu radio boleh TX.
+    /// Pilot default: only one radio may TX.
     Exclusive,
     Simultaneous(RfVerification),
 }
 
 impl InterlockPolicy {
-    /// `None` bila bukti kosong: TX simultan tidak dapat diaktifkan tanpa bukti.
+    /// `None` if the evidence is empty: simultaneous TX cannot be enabled without evidence.
     pub fn simultaneous(evidence: &str) -> Option<Self> {
         let e = evidence.trim();
         (!e.is_empty()).then(|| Self::Simultaneous(RfVerification { evidence: e.to_string() }))
     }
 }
 
-/// Kumpulan radio dengan interlock dan audit. Satu radio tidak mengganggu PTT radio lain.
+/// A set of radios with interlock and audit. One radio never disturbs another radio's PTT.
 pub struct Fleet<L: PttLine> {
     radios: Vec<PttController<L>>,
     policy: InterlockPolicy,
@@ -231,7 +231,7 @@ impl<L: PttLine> Fleet<L> {
                 return Err(deny);
             }
         }
-        let radio = self.radios.iter_mut().find(|r| r.id == id).expect("dicek di atas");
+        let radio = self.radios.iter_mut().find(|r| r.id == id).expect("checked above");
         match radio.assert_ptt(now) {
             Ok(()) => {
                 self.log(id, now, AuditEvent::Asserted { operator: auth.operator().to_string() });
@@ -262,7 +262,7 @@ impl<L: PttLine> Fleet<L> {
         }
     }
 
-    /// Watchdog: melepas radio yang TX melebihi batas waktu.
+    /// Watchdog: releases radios that TX beyond the time limit.
     pub fn tick(&mut self, now: Instant) {
         let expired: Vec<RadioId> = self
             .radios
@@ -282,7 +282,7 @@ impl<L: PttLine> Fleet<L> {
         }
     }
 
-    /// Dipanggil saat adapter melaporkan perangkat terputus.
+    /// Called when the adapter reports the device disconnected.
     pub fn on_disconnect(&mut self, id: RadioId, now: Instant) {
         if let Some(r) = self.radios.iter_mut().find(|r| r.id == id) {
             let _ = r.line.set(false);
@@ -299,7 +299,7 @@ impl<L: PttLine> Fleet<L> {
     }
 }
 
-/// PTT tiruan: mencatat setiap perubahan. Sintetis, bukan bukti hardware.
+/// Mock PTT: records every change. Synthetic, not hardware evidence.
 pub mod mock {
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -371,14 +371,14 @@ mod tests {
         f.request_tx(VHF, t, &auth()).unwrap();
         assert_eq!(f.request_tx(UHF, t, &auth()), Err(DenyReason::Interlock(VHF)));
         assert!(!f.is_tx(UHF));
-        assert_eq!(b.last(), Some(false), "PTT radio kedua tidak pernah disentuh");
+        assert_eq!(b.last(), Some(false), "the second radio's PTT is never touched");
     }
 
     #[test]
     fn simultaneous_needs_written_evidence() {
         assert!(InterlockPolicy::simultaneous("").is_none());
         let (mut f, _a, _b) = fleet();
-        f.set_policy(InterlockPolicy::simultaneous("laporan uji RF #1").unwrap());
+        f.set_policy(InterlockPolicy::simultaneous("RF test report #1").unwrap());
         let t = Instant::now();
         f.request_tx(VHF, t, &auth()).unwrap();
         f.request_tx(UHF, t, &auth()).unwrap();
@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn emergency_release_clears_all() {
         let (mut f, a, b) = fleet();
-        f.set_policy(InterlockPolicy::simultaneous("bukti").unwrap());
+        f.set_policy(InterlockPolicy::simultaneous("evidence").unwrap());
         let t = Instant::now();
         f.request_tx(VHF, t, &auth()).unwrap();
         f.request_tx(UHF, t, &auth()).unwrap();
@@ -414,11 +414,11 @@ mod tests {
         let (mut f, a, _b) = fleet();
         let t = Instant::now();
         f.request_tx(VHF, t, &auth()).unwrap();
-        a.fail_with(Some(PttError::Io("macet".into())));
+        a.fail_with(Some(PttError::Io("stuck".into())));
         f.release(VHF, t, ReleaseReason::Requested);
         assert!(matches!(f.state(VHF), Some(PttState::Fault(_))));
         assert!(f.audit().iter().any(|e| matches!(e.event, AuditEvent::Fault(_))));
-        // Tidak bisa TX lagi selama Fault.
+        // Cannot TX again while in Fault.
         assert_eq!(f.request_tx(VHF, t, &auth()), Err(DenyReason::NotIdle));
     }
 

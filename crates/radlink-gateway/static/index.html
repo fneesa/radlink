@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RADLINK Gateway</title>
 <style>
 body{font:14px system-ui,sans-serif;background:#14181d;color:#e6eaef;margin:0;padding:16px;max-width:980px;margin-inline:auto}
@@ -12,14 +12,14 @@ button,input{font:inherit;padding:5px 9px;border-radius:6px;border:1px solid #2c
 button:disabled{opacity:.5}
 </style></head><body>
 <h1>RADLINK Gateway</h1>
-<div class="banner" id="banner">Memuat…</div>
-<div class="card"><h2>Akses</h2>
- <input id="token" type="password" placeholder="Token (disimpan di sesi tab ini)" size="30">
- <input id="op" placeholder="Nama operator" size="16">
- <button id="save">Simpan</button> <span id="auth" class="muted"></span></div>
-<div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Nama</th><th>Band</th><th>Model</th><th>Kompatibilitas</th><th>PTT</th><th>Kontrol (simulasi)</th></tr></thead><tbody id="radios"></tbody></table>
- <p><button id="estop">Lepas darurat semua</button></p></div>
-<div class="card"><h2>Konfigurasi</h2><div id="cfg" class="muted"></div></div>
+<div class="banner" id="banner">Loading…</div>
+<div class="card"><h2>Access</h2>
+ <input id="token" type="password" placeholder="Token (kept in this tab's session)" size="30">
+ <input id="op" placeholder="Operator name" size="16">
+ <button id="save">Save</button> <span id="auth" class="muted"></span></div>
+<div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Name</th><th>Band</th><th>Model</th><th>Compatibility</th><th>PTT</th><th>Control (simulated)</th></tr></thead><tbody id="radios"></tbody></table>
+ <p><button id="estop">Emergency release all</button></p></div>
+<div class="card"><h2>Configuration</h2><div id="cfg" class="muted"></div></div>
 <div class="card"><h2>Audit</h2><div id="audit" class="muted"></div></div>
-<div class="card muted"><h2>Belum diimplementasikan</h2>Audio nyata (CPAL/ALSA), meter level, AutoTone dari audio, adapter PTT fisik, penyimpanan PostgreSQL, impor konfigurasi.</div>
+<div class="card muted"><h2>Not implemented yet</h2>Real audio (CPAL/ALSA), level meters, AutoTone from audio, a physical PTT adapter, PostgreSQL storage, configuration import.</div>
 <script src="/app.js"></script></body></html>

@@ -1,7 +1,7 @@
-//! Service inti RADLINK: menggabungkan monitor, database kompatibilitas, dan jurnal.
+//! RADLINK core service: combines the monitor, the compatibility database, and the journal.
 //!
-//! UI (web maupun desktop) hanya membaca dari [`Service`]. Tidak ada logika identifikasi
-//! di lapisan UI. Service ini tidak pernah mengirim byte ke perangkat.
+//! The UI (web and desktop) only reads from [`Service`]. There is no identification logic
+//! in the UI layer. This service never sends bytes to a device.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -61,8 +61,8 @@ pub struct Service {
 }
 
 impl Service {
-    /// Membuat service dan mulai mencatat event monitor ke jurnal.
-    /// Bila `log_dir` diisi, setiap entri juga ditulis ke `radlink.log` di direktori itu.
+    /// Creates the service and starts recording monitor events to the journal.
+    /// If `log_dir` is set, every entry is also written to `radlink.log` in that directory.
     pub fn new(
         monitor: MonitorHandle,
         db: CompatDb,
@@ -77,7 +77,7 @@ impl Service {
             entries: VecDeque::new(),
             file,
         }));
-        // Status awal sumber sudah ada sebelum berlangganan; catat agar tidak hilang dari jurnal.
+        // The source's initial status exists before subscribing; record it so it is not lost from the journal.
         let initial = monitor.state();
         if initial.source_ok {
             record(&journal, "info", initial.source_message.clone());
@@ -107,7 +107,7 @@ impl Service {
                         record(&journal, level, message);
                     }
                     Err(RecvError::Lagged(missed)) => {
-                        record(&journal, "warn", format!("{missed} event terlewat"));
+                        record(&journal, "warn", format!("{missed} events missed"));
                     }
                     Err(RecvError::Closed) => break,
                 }
@@ -115,7 +115,7 @@ impl Service {
             .expect("spawn radlink-journal thread");
     }
 
-    /// Keadaan saat ini: setiap perangkat stabil beserta identifikasi kabel dan laporan bertahap.
+    /// Current state: every stable device with its cable identification and step-by-step report.
     pub fn snapshot(&self) -> Snapshot {
         let state = self.monitor.state();
         let devices = state
@@ -132,17 +132,17 @@ impl Service {
         }
     }
 
-    /// Entri jurnal, terbaru di depan.
+    /// Journal entries, newest first.
     pub fn journal(&self) -> Vec<JournalEntry> {
         lock(&self.journal).entries.iter().cloned().collect()
     }
 
-    /// Event mentah dari monitor untuk konsumen yang butuh aliran langsung (mis. SSE).
+    /// Raw monitor events for consumers that need a live stream (e.g. SSE).
     pub fn subscribe(&self) -> broadcast::Receiver<MonitorEvent> {
         self.monitor.subscribe()
     }
 
-    /// Laporan JSON untuk dibagikan. Serial disamarkan.
+    /// JSON report for sharing. Serials are masked.
     pub fn export_redacted(&self) -> Result<String, serde_json::Error> {
         let snap = self.snapshot();
         let devices = snap
@@ -179,8 +179,8 @@ impl Service {
 
 fn describe(event: &MonitorEvent) -> (&'static str, String) {
     match event {
-        MonitorEvent::Arrived { device } => ("info", format!("Perangkat stabil terdeteksi: {}", device.description)),
-        MonitorEvent::Removed { .. } => ("info", "Perangkat dilepas".into()),
+        MonitorEvent::Arrived { device } => ("info", format!("Stable device detected: {}", device.description)),
+        MonitorEvent::Removed { .. } => ("info", "Device removed".into()),
         MonitorEvent::SourceStatus { message, ok } => (if *ok { "info" } else { "error" }, message.clone()),
     }
 }
@@ -193,7 +193,7 @@ fn record(journal: &Mutex<Journal>, level: &'static str, message: String) {
     };
     let mut j = lock(journal);
     if let Some(file) = &j.file {
-        // Kegagalan menulis berkas tidak boleh menghentikan jurnal in-memory.
+        // A file write failure must not stop the in-memory journal.
         let _ = file.append(level, &entry.message);
     }
     j.entries.push_front(entry);
@@ -234,7 +234,7 @@ mod tests {
         let handle = radlink_monitor::start(Fixed(vec![ch340()]), Duration::from_millis(20), Duration::from_millis(40));
         let service = Service::new(handle, CompatDb::bundled().unwrap(), "demo", None).unwrap();
 
-        // Tunggu hingga perangkat stabil muncul di snapshot.
+        // Wait until the stable device appears in the snapshot.
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while service.snapshot().devices.is_empty() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -245,8 +245,8 @@ mod tests {
         assert!(matches!(snap.devices[0].cable, CableIdentification::ChipsetOnly { .. }));
         let journal = service.journal();
         assert!(
-            journal.iter().any(|e| e.message.contains("Perangkat stabil terdeteksi: USB-SERIAL CH340")),
-            "jurnal: {journal:?}"
+            journal.iter().any(|e| e.message.contains("Stable device detected: USB-SERIAL CH340")),
+            "journal: {journal:?}"
         );
     }
 

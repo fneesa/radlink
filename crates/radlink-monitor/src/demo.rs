@@ -1,5 +1,5 @@
-//! Sumber simulasi untuk pengembangan UI. Hasilnya TIDAK boleh dihitung sebagai bukti
-//! deteksi perangkat nyata.
+//! Simulated source for UI development. Its output must NOT be counted as evidence
+//! of real device detection.
 
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,7 @@ use radlink_domain::UsbDeviceInfo;
 
 use crate::{DeviceSource, SourceError};
 
-/// Menampilkan satu kabel CH340 simulasi secara berkala: hadir, lalu hilang, lalu hadir lagi.
+/// Shows one simulated CH340 cable periodically: present, then gone, then present again.
 pub struct DemoSource {
     started: Instant,
     cycle: Duration,
@@ -39,7 +39,7 @@ impl DeviceSource for DemoSource {
                 vid: 0x1A86,
                 pid: 0x7523,
                 serial: Some("DEMO0001".into()),
-                description: "USB-SERIAL CH340 (simulasi)".into(),
+                description: "USB-SERIAL CH340 (simulated)".into(),
                 com_port: Some("COM3".into()),
                 problem_code: None,
             }])

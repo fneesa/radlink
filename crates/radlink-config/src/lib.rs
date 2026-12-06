@@ -1,7 +1,7 @@
-//! Konfigurasi gateway (TOML) dan validasinya. Service tidak boleh aktif sebelum `validate` lulus.
+//! Gateway configuration (TOML) and its validation. The service must not become active before `validate` passes.
 //!
-//! Tidak ada frekuensi, pinout, atau level listrik di sini: nilai itu belum terverifikasi dan tidak
-//! boleh ditebak. Tidak ada rahasia di berkas: autentikasi hanya menyimpan NAMA variabel lingkungan.
+//! There are no frequencies, pinouts, or electrical levels here: those values are unverified and must
+//! not be guessed. There are no secrets in the file: authentication only stores the NAME of an environment variable.
 
 use std::collections::HashSet;
 
@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AntennaMode {
-    /// Default: antena eksternal terpisah VHF dan UHF.
+    /// Default: separate external VHF and UHF antennas.
     DualExternal,
-    /// Opsional: satu antena + diplexer/combiner.
+    /// Optional: a single antenna + diplexer/combiner.
     Single,
 }
 
@@ -33,7 +33,7 @@ pub enum CompatStatus {
     Supported,
 }
 
-/// Pemilih perangkat audio yang stabil. Indeks/nomor `/dev` sengaja tidak tersedia.
+/// Stable audio device selector. Index/`/dev` numbers are deliberately not available.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioSelector {
     pub by_path: Option<String>,
@@ -52,13 +52,13 @@ impl AudioSelector {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PttMethod {
-    /// Belum dipilih/diverifikasi. Radio ini tidak dapat TX.
+    /// Not chosen/verified yet. This radio cannot TX.
     Unverified,
     Serial { port: AudioSelectorOrPort },
     Gpio { line: String },
 }
 
-/// Pengenal port kontrol; sengaja string agar bukan angka indeks.
+/// Control port identifier; deliberately a string so it is not an index number.
 pub type AudioSelectorOrPort = String;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +91,7 @@ fn default_max_tx() -> u32 {
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum InterlockConfig {
     Exclusive,
-    /// Wajib berisi rujukan bukti verifikasi RF.
+    /// Must contain a reference to the RF verification evidence.
     Simultaneous { rf_evidence: String },
 }
 
@@ -116,7 +116,7 @@ fn yes() -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthConfig {
-    /// Nama variabel lingkungan yang berisi token. Nilai token TIDAK disimpan di berkas.
+    /// Name of the environment variable that holds the token. The token value is NOT stored in the file.
     pub admin_token_env: String,
     pub operator_token_env: String,
 }
@@ -160,45 +160,45 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
     let mut bad = |path: String, message: String| v.push(Issue { path, message });
 
     if cfg.radios.is_empty() {
-        bad("radios".into(), "minimal satu radio".into());
+        bad("radios".into(), "at least one radio is required".into());
     }
     let mut ids = HashSet::new();
     for (i, r) in cfg.radios.iter().enumerate() {
         let p = format!("radios[{i}]");
         if !ids.insert(r.id) {
-            bad(format!("{p}.id"), format!("id {} ganda", r.id));
+            bad(format!("{p}.id"), format!("id {} is duplicated", r.id));
         }
         if r.name.trim().is_empty() {
-            bad(format!("{p}.name"), "nama kosong".into());
+            bad(format!("{p}.name"), "name is empty".into());
         }
         if r.audio_in.is_empty() || r.audio_out.is_empty() {
             bad(
                 format!("{p}.audio"),
-                "audio_in/audio_out wajib punya pemilih stabil (by_path, usb_serial, atau name_contains)".into(),
+                "audio_in/audio_out must have a stable selector (by_path, usb_serial, or name_contains)".into(),
             );
         }
         if !(1..=600).contains(&r.max_tx_secs) {
-            bad(format!("{p}.max_tx_secs"), "harus 1..=600 detik".into());
+            bad(format!("{p}.max_tx_secs"), "must be 1..=600 seconds".into());
         }
         if r.compat_status == CompatStatus::Unsupported {
             bad(format!("{p}.compat_status"), "model ditandai unsupported".into());
         }
     }
-    // Dua radio pada band sama bertentangan dengan pasangan VHF/UHF pilot.
+    // Two radios on the same band conflict with the VHF/UHF pilot pair.
     for b in [Band::Vhf, Band::Uhf] {
         if cfg.radios.iter().filter(|r| r.band == b).count() > 1 {
-            bad("radios".into(), format!("lebih dari satu radio untuk band {b:?}"));
+            bad("radios".into(), format!("more than one radio for band {b:?}"));
         }
     }
 
     for (i, rule) in cfg.bridges.iter().enumerate() {
         let p = format!("bridges[{i}]");
         if rule.from == rule.to {
-            bad(p.clone(), "from dan to sama".into());
+            bad(p.clone(), "from and to are the same".into());
         }
         for (k, id) in [("from", rule.from), ("to", rule.to)] {
             if !ids.contains(&id) {
-                bad(format!("{p}.{k}"), format!("radio {id} tidak ada"));
+                bad(format!("{p}.{k}"), format!("radio {id} does not exist"));
             }
         }
     }
@@ -207,12 +207,12 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         InterlockConfig::Exclusive => {}
         InterlockConfig::Simultaneous { rf_evidence } => {
             if rf_evidence.trim().is_empty() {
-                bad("interlock.rf_evidence".into(), "TX simultan butuh rujukan bukti verifikasi RF".into());
+                bad("interlock.rf_evidence".into(), "simultaneous TX needs a reference to RF verification evidence".into());
             }
             if cfg.antenna_mode == AntennaMode::Single {
                 bad(
                     "interlock".into(),
-                    "TX simultan tidak boleh dengan antena tunggal tanpa verifikasi combiner; gunakan exclusive".into(),
+                    "simultaneous TX is not allowed with a single antenna without combiner verification; use exclusive".into(),
                 );
             }
         }
@@ -223,22 +223,22 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
             if r.compat_status < CompatStatus::Partial {
                 bad(
                     format!("radios[{i}].compat_status"),
-                    "controlled_bridge butuh status partial/supported untuk semua radio".into(),
+                    "controlled_bridge needs partial/supported status for every radio".into(),
                 );
             }
             if r.ptt == PttMethod::Unverified {
-                bad(format!("radios[{i}].ptt"), "controlled_bridge butuh metode PTT terverifikasi".into());
+                bad(format!("radios[{i}].ptt"), "controlled_bridge needs a verified PTT method".into());
             }
         }
     }
 
     for (k, name) in [("auth.admin_token_env", &cfg.auth.admin_token_env), ("auth.operator_token_env", &cfg.auth.operator_token_env)] {
         if name.trim().is_empty() {
-            bad(k.into(), "nama variabel lingkungan kosong".into());
+            bad(k.into(), "environment variable name is empty".into());
         }
     }
     if cfg.auth.admin_token_env == cfg.auth.operator_token_env {
-        bad("auth".into(), "token admin dan operator harus berbeda".into());
+        bad("auth".into(), "admin and operator tokens must differ".into());
     }
     v
 }
@@ -250,7 +250,7 @@ mod tests {
     const SAMPLE: &str = include_str!("../../../configs/gateway.example.toml");
 
     fn cfg() -> GatewayConfig {
-        parse(SAMPLE).expect("contoh konfigurasi harus valid")
+        parse(SAMPLE).expect("the example configuration must be valid")
     }
 
     #[test]
@@ -280,7 +280,7 @@ mod tests {
             c.radios[1].band = c.radios[0].band;
         });
         assert!(has(&v, "radios[1].id"));
-        assert!(v.iter().any(|i| i.message.contains("lebih dari satu radio")));
+        assert!(v.iter().any(|i| i.message.contains("more than one radio")));
     }
 
     #[test]
@@ -298,9 +298,9 @@ mod tests {
     #[test]
     fn bridge_rules_must_reference_existing_distinct_radios() {
         let v = issues(|c| c.bridges.push(BridgeRuleConfig { from: 1, to: 1, enabled: true }));
-        assert!(v.iter().any(|i| i.message.contains("sama")));
+        assert!(v.iter().any(|i| i.message.contains("same")));
         let v = issues(|c| c.bridges.push(BridgeRuleConfig { from: 1, to: 99, enabled: true }));
-        assert!(has(&v, "bridges[2].to") || v.iter().any(|i| i.message.contains("tidak ada")));
+        assert!(has(&v, "bridges[2].to") || v.iter().any(|i| i.message.contains("does not exist")));
     }
 
     #[test]
@@ -329,7 +329,7 @@ mod tests {
             c.bridge_mode = BridgeMode::ControlledBridge;
             for r in &mut c.radios {
                 r.compat_status = CompatStatus::Partial;
-                r.ptt = PttMethod::Gpio { line: "contoh".into() };
+                r.ptt = PttMethod::Gpio { line: "example".into() };
             }
         });
         assert!(v.is_empty(), "{v:?}");
@@ -342,6 +342,6 @@ mod tests {
 
     #[test]
     fn unknown_fields_in_bad_toml_are_parse_errors() {
-        assert!(matches!(parse("bukan toml ["), Err(ConfigError::Parse(_))));
+        assert!(matches!(parse("not toml ["), Err(ConfigError::Parse(_))));
     }
 }

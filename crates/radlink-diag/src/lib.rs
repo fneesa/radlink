@@ -1,7 +1,7 @@
-//! Diagnostik: log file append-only, penyamaran serial number, dan redaksi ekspor.
+//! Diagnostics: append-only log file, serial number masking, and export redaction.
 //!
-//! Serial number adalah data perangkat pribadi. Di luar aplikasi (ekspor, tampilan log)
-//! hanya 4 karakter terakhir yang ditampilkan.
+//! A serial number is private device data. Outside the application (export, log display)
+//! only the last 4 characters are shown.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -12,7 +12,7 @@ use radlink_domain::UsbDeviceInfo;
 
 const LOG_FILE_NAME: &str = "radlink.log";
 
-/// Menyamarkan serial: `****ABCD`. Serial pendek sepenuhnya disamarkan.
+/// Masks a serial: `****ABCD`. Short serials are fully masked.
 pub fn mask_serial(serial: &str) -> String {
     let chars: Vec<char> = serial.chars().collect();
     if chars.len() <= 4 {
@@ -23,7 +23,7 @@ pub fn mask_serial(serial: &str) -> String {
     }
 }
 
-/// Salinan perangkat yang aman untuk ekspor: serial dan segmennya di ID instans disamarkan.
+/// A copy of the device that is safe to export: the serial and its segment in the instance ID are masked.
 pub fn redact_device(device: &UsbDeviceInfo) -> UsbDeviceInfo {
     let mut out = device.clone();
     if let Some(serial) = &device.serial {
@@ -34,7 +34,7 @@ pub fn redact_device(device: &UsbDeviceInfo) -> UsbDeviceInfo {
     out
 }
 
-/// Waktu UTC sekarang dalam format `YYYY-MM-DDTHH:MM:SSZ`.
+/// Current UTC time in `YYYY-MM-DDTHH:MM:SSZ` format.
 pub fn utc_now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -43,7 +43,7 @@ pub fn utc_now() -> String {
     format_utc(secs)
 }
 
-/// Mengubah detik sejak epoch menjadi `YYYY-MM-DDTHH:MM:SSZ` (kalender Gregorian proleptik).
+/// Converts seconds since the epoch to `YYYY-MM-DDTHH:MM:SSZ` (proleptic Gregorian calendar).
 pub fn format_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
@@ -56,7 +56,7 @@ pub fn format_utc(secs: u64) -> String {
     )
 }
 
-/// Algoritma tanggal dari Howard Hinnant: hari sejak 1970-01-01 -> (tahun, bulan, hari).
+/// Date algorithm by Howard Hinnant: days since 1970-01-01 -> (year, month, day).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
@@ -70,18 +70,18 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Log file yang hanya menambah baris. Tidak pernah menimpa berkas lama.
+/// A log file that only appends lines. It never overwrites an existing file.
 #[derive(Debug, Clone)]
 pub struct FileJournal {
     path: PathBuf,
 }
 
 impl FileJournal {
-    /// Membuka (membuat bila belum ada) log di dalam `dir`.
+    /// Opens (creating if missing) the log inside `dir`.
     pub fn open(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join(LOG_FILE_NAME);
-        // Uji bahwa berkas dapat ditulis sejak awal, agar kegagalan terlihat saat start.
+        // Check up front that the file is writable, so a failure shows at startup.
         OpenOptions::new().create(true).append(true).open(&path)?;
         Ok(Self { path })
     }
@@ -92,7 +92,7 @@ impl FileJournal {
 
     pub fn append(&self, level: &str, message: &str) -> io::Result<()> {
         let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        // Satu baris per event; baris baru di dalam pesan dihapus agar log tetap satu baris.
+        // One line per event; newlines inside the message are removed so the log stays one line per event.
         let clean = message.replace(['\r', '\n'], " ");
         writeln!(file, "{} [{level}] {clean}", utc_now())
     }
@@ -149,13 +149,13 @@ mod tests {
     fn journal_appends_single_line_entries() {
         let dir = std::env::temp_dir().join(format!("radlink-diag-test-{}", std::process::id()));
         let journal = FileJournal::open(&dir).unwrap();
-        journal.append("info", "baris pertama\nbaris kedua").unwrap();
-        journal.append("error", "kedua").unwrap();
+        journal.append("info", "first line\nsecond line").unwrap();
+        journal.append("error", "second").unwrap();
         let text = fs::read_to_string(journal.path()).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("[info] baris pertama baris kedua"));
-        assert!(lines[1].contains("[error] kedua"));
+        assert!(lines[0].contains("[info] first line second line"));
+        assert!(lines[1].contains("[error] second"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

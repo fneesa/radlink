@@ -1,11 +1,11 @@
-# Chipset USB-to-serial. Ini HIPOTESIS dari VID/PID umum sampai dikonfirmasi
-# dengan descriptor hasil pengukuran. Status chipset dibatasi pada "experimental".
+# USB-to-serial chipsets. These are HYPOTHESES from common VID/PIDs until confirmed
+# with a measured descriptor. Chipset status is limited to "experimental".
 
 [[chipset]]
 id = "ch340"
 name = "CH340/CH341"
 status = "experimental"
-source = "Hipotesis VID/PID umum; belum diverifikasi descriptor perangkat nyata."
+source = "Hypothesis from a common VID/PID; not verified against a real device descriptor."
 signatures = [
     { vid = "1A86", pid = "7523" },
     { vid = "1A86", pid = "5523" },
@@ -15,19 +15,19 @@ signatures = [
 id = "cp210x"
 name = "CP210x"
 status = "experimental"
-source = "Hipotesis VID/PID umum; belum diverifikasi descriptor perangkat nyata."
+source = "Hypothesis from a common VID/PID; not verified against a real device descriptor."
 signatures = [{ vid = "10C4", pid = "EA60" }]
 
 [[chipset]]
 id = "ftdi"
 name = "FTDI"
 status = "experimental"
-source = "Hipotesis VID/PID umum; belum diverifikasi descriptor perangkat nyata."
+source = "Hypothesis from a common VID/PID; not verified against a real device descriptor."
 signatures = [{ vid = "0403", pid = "6001" }]
 
 [[chipset]]
 id = "prolific"
 name = "Prolific PL2303"
 status = "experimental"
-source = "Hipotesis VID/PID umum; belum diverifikasi descriptor perangkat nyata."
+source = "Hypothesis from a common VID/PID; not verified against a real device descriptor."
 signatures = [{ vid = "067B", pid = "2303" }]

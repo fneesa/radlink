@@ -1,4 +1,4 @@
-//! Enumerasi perangkat audio dan pemilihan yang stabil (tidak bergantung pada indeks).
+//! Audio device enumeration and stable selection (independent of index).
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use radlink_config::AudioSelector;
@@ -11,7 +11,7 @@ pub enum Direction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
-    /// ID stabil dari CPAL (dapat disimpan/dibaca ulang). Kosong bila backend tidak menyediakan.
+    /// Stable ID from CPAL (can be stored and re-read). Empty if the backend does not provide one.
     pub id: String,
     pub name: String,
     pub manufacturer: Option<String>,
@@ -27,7 +27,7 @@ pub enum AudioError {
     Backend(String),
 }
 
-/// Daftar semua perangkat yang dilaporkan backend. Tidak membuka stream.
+/// List of all devices reported by the backend. Does not open a stream.
 pub fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
     let host = cpal::default_host();
     let devices = host.devices().map_err(|e| AudioError::Backend(e.to_string()))?;
@@ -55,7 +55,7 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
     Found(DeviceInfo),
-    /// Lebih dari satu kandidat: tidak dipilih acak.
+    /// More than one candidate: not picked at random.
     Ambiguous(Vec<DeviceInfo>),
     NotFound,
 }
@@ -64,8 +64,8 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
     hay.to_lowercase().contains(&needle.to_lowercase())
 }
 
-/// Memilih perangkat sesuai `AudioSelector`. Semua pemilih yang diisi harus cocok (AND).
-/// `by_path`/`usb_serial` dicocokkan ke ID dan alamat yang dilaporkan backend.
+/// Selects a device according to `AudioSelector`. Every selector that is set must match (AND).
+/// `by_path`/`usb_serial` are matched against the ID and address reported by the backend.
 pub fn resolve(devices: &[DeviceInfo], sel: &AudioSelector, dir: Direction) -> Resolution {
     let given = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let (by_path, serial, name) = (given(&sel.by_path), given(&sel.usb_serial), given(&sel.name_contains));
@@ -88,7 +88,7 @@ pub fn resolve(devices: &[DeviceInfo], sel: &AudioSelector, dir: Direction) -> R
         .collect();
     match hits.len() {
         0 => Resolution::NotFound,
-        1 => Resolution::Found(hits.into_iter().next().expect("satu elemen")),
+        1 => Resolution::Found(hits.into_iter().next().expect("exactly one element")),
         _ => Resolution::Ambiguous(hits),
     }
 }
@@ -114,7 +114,7 @@ mod tests {
         AudioSelector { by_path: path.map(Into::into), usb_serial: None, name_contains: name.map(Into::into) }
     }
 
-    /// Data sintetis; bukan perangkat nyata.
+    /// Synthetic data; not a real device.
     fn fake() -> Vec<DeviceInfo> {
         vec![
             dev("alsa:hw:A", "USB Audio Card VHF", true, true),
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn live_enumeration_does_not_panic() {
-        // Hasil bergantung mesin (VM bisa tanpa perangkat); hanya pastikan tidak crash.
+        // The result depends on the machine (a VM may have no devices); only make sure it does not crash.
         let _ = list_devices();
     }
 }

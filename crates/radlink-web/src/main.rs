@@ -1,8 +1,8 @@
-//! Frontend web RADLINK: server tokio + axum di atas `radlink-core`.
+//! RADLINK web frontend: tokio + axum server on top of `radlink-core`.
 //!
-//! Jalankan:
-//!   cargo run -p radlink-web -- --demo            (sumber simulasi)
-//!   cargo run -p radlink-web                       (sumber perangkat nyata)
+//! Run:
+//!   cargo run -p radlink-web -- --demo            (simulated source)
+//!   cargo run -p radlink-web                       (real device source)
 //!   cargo run -p radlink-web -- --addr 127.0.0.1:9000 --log-dir logs
 
 use std::convert::Infallible;
@@ -69,8 +69,8 @@ async fn api_export(State(app): State<AppState>) -> Response {
     }
 }
 
-/// Aliran SSE: setiap event monitor dikirim sebagai `monitor`. Jika klien tertinggal,
-/// dikirim `resync` agar klien mengambil ulang `/api/state`.
+/// SSE stream: every monitor event is sent as `monitor`. If a client falls behind,
+/// `resync` is sent so the client re-fetches `/api/state`.
 async fn api_events(
     State(app): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -109,12 +109,12 @@ fn parse_args(args: &[String]) -> Result<Args, Box<dyn Error>> {
     let addr = match args.iter().position(|a| a == "--addr") {
         Some(i) => args
             .get(i + 1)
-            .ok_or("--addr membutuhkan nilai, mis. 127.0.0.1:8090")?
+            .ok_or("--addr requires a value, e.g. 127.0.0.1:8090")?
             .parse()?,
         None => "127.0.0.1:8090".parse()?,
     };
     let log_dir = match args.iter().position(|a| a == "--log-dir") {
-        Some(i) => PathBuf::from(args.get(i + 1).ok_or("--log-dir membutuhkan path")?),
+        Some(i) => PathBuf::from(args.get(i + 1).ok_or("--log-dir requires a path")?),
         None => PathBuf::from("logs"),
     };
     Ok(Args { demo, addr, log_dir })
@@ -137,7 +137,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     println!(
-        "RADLINK web berjalan di http://{} (mode: {mode}, log: {})",
+        "RADLINK web running at http://{} (mode: {mode}, log: {})",
         cfg.addr,
         cfg.log_dir.display()
     );
@@ -161,7 +161,7 @@ mod tests {
     struct Failing;
     impl radlink_monitor::DeviceSource for Failing {
         fn snapshot(&mut self) -> Result<Vec<radlink_domain::UsbDeviceInfo>, radlink_monitor::SourceError> {
-            Err(radlink_monitor::SourceError::Unsupported("tidak ada".into()))
+            Err(radlink_monitor::SourceError::Unsupported("none".into()))
         }
     }
 

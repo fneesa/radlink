@@ -1,7 +1,7 @@
-# Contoh konfigurasi gateway. Konservatif: semua UNVERIFIED, hanya monitor, TX eksklusif.
-# Tidak berisi frekuensi, pinout, atau rahasia. Isi pemilih audio sesuai perangkat nyata.
+# Example gateway configuration. Conservative: everything UNVERIFIED, monitor only, exclusive TX.
+# Contains no frequencies, pinouts, or secrets. Fill in the audio selectors to match real devices.
 
-antenna_mode = "dual_external"   # default; "single" hanya dengan combiner terverifikasi
+antenna_mode = "dual_external"   # default; "single" only with a verified combiner
 bridge_mode  = "monitor_only"    # monitor_only | simulated_bridge | controlled_bridge
 
 [interlock]
@@ -18,9 +18,9 @@ band = "vhf"
 model = "SCOM FC10 PRO"
 max_tx_secs = 60
 [radios.audio_in]
-name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-VHF"
+name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
 [radios.audio_out]
-name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-VHF"
+name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
 
 [[radios]]
 id = 2
@@ -29,9 +29,9 @@ band = "uhf"
 model = "SCOM FC10 PRO"
 max_tx_secs = 60
 [radios.audio_in]
-name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-UHF"
+name_contains = "REPLACE-WITH-UHF-SOUNDCARD-NAME"
 [radios.audio_out]
-name_contains = "GANTI-DENGAN-NAMA-SOUNDCARD-UHF"
+name_contains = "REPLACE-WITH-UHF-SOUNDCARD-NAME"
 
 [[bridges]]
 from = 1

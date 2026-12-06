@@ -1,7 +1,7 @@
-//! Enumerasi perangkat USB Windows lewat SetupAPI dan Configuration Manager.
+//! Windows USB device enumeration via SetupAPI and Configuration Manager.
 //!
-//! Seluruh fungsi di sini hanya membaca registry dan status perangkat. Tidak ada
-//! pemanggilan yang membuka port serial atau mengirim data ke perangkat.
+//! Every function here only reads the registry and device status. No call
+//! opens a serial port or sends data to a device.
 
 use std::mem::size_of;
 
@@ -18,10 +18,10 @@ use windows::core::w;
 use super::{parse_com_port, parse_serial, parse_vid_pid};
 use crate::SourceError;
 
-/// Kode sukses Configuration Manager (CR_SUCCESS).
+/// Configuration Manager success code (CR_SUCCESS).
 const CR_SUCCESS: CONFIGRET = CONFIGRET(0);
 
-/// Membebaskan HDEVINFO saat keluar dari scope, termasuk saat terjadi error.
+/// Frees the HDEVINFO when leaving scope, including on error.
 struct DeviceInfoSet(HDEVINFO);
 
 impl Drop for DeviceInfoSet {
@@ -34,7 +34,7 @@ impl Drop for DeviceInfoSet {
 
 pub fn enumerate_usb() -> Result<Vec<UsbDeviceInfo>, SourceError> {
     let set = unsafe { SetupDiGetClassDevsW(None, w!("USB"), None, DIGCF_PRESENT) }
-        .map_err(|e| SourceError::Failed(format!("SetupDiGetClassDevsW gagal: {e}")))?;
+        .map_err(|e| SourceError::Failed(format!("SetupDiGetClassDevsW failed: {e}")))?;
     let set = DeviceInfoSet(set);
 
     let mut devices = Vec::new();
@@ -47,11 +47,11 @@ pub fn enumerate_usb() -> Result<Vec<UsbDeviceInfo>, SourceError> {
         match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut data) } {
             Ok(()) => {}
             Err(e) if e.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
-            Err(e) => return Err(SourceError::Failed(format!("SetupDiEnumDeviceInfo gagal: {e}"))),
+            Err(e) => return Err(SourceError::Failed(format!("SetupDiEnumDeviceInfo failed: {e}"))),
         }
         index += 1;
 
-        // Perangkat yang gagal dibaca dilewati, bukan menggagalkan seluruh snapshot.
+        // A device that fails to read is skipped rather than failing the whole snapshot.
         if let Some(device) = read_device(&set, &data) {
             devices.push(device);
         }
@@ -67,7 +67,7 @@ fn read_device(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA) -> Option<UsbDeviceI
     let description = friendly
         .clone()
         .or_else(|| property_string(set, data, SPDRP_DEVICEDESC))
-        .unwrap_or_else(|| "Perangkat USB".into());
+        .unwrap_or_else(|| "USB device".into());
     let com_port = friendly.as_deref().and_then(parse_com_port);
 
     Some(UsbDeviceInfo {
@@ -90,11 +90,11 @@ fn instance_id(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA) -> Option<String> {
     Some(utf16_until_nul(&buf))
 }
 
-/// Membaca properti registry perangkat sebagai string. Mengembalikan `None` jika tidak ada.
+/// Reads a device registry property as a string. Returns `None` if absent.
 fn property_string(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA, prop: SETUP_DI_REGISTRY_PROPERTY) -> Option<String> {
     let mut reg_type = 0u32;
     let mut required = 0u32;
-    // Panggilan pertama hanya untuk mengetahui ukuran buffer.
+    // The first call only determines the buffer size.
     let _ = unsafe {
         SetupDiGetDeviceRegistryPropertyW(set.0, data, prop, Some(&mut reg_type), None, Some(&mut required))
     };
@@ -123,7 +123,7 @@ fn property_string(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA, prop: SETUP_DI_R
     (!text.is_empty()).then_some(text)
 }
 
-/// Mengembalikan kode masalah Configuration Manager bila perangkat melaporkan masalah.
+/// Returns the Configuration Manager problem code if the device reports a problem.
 fn problem_code(data: &SP_DEVINFO_DATA) -> Option<u32> {
     let mut status = CM_DEVNODE_STATUS_FLAGS(0);
     let mut problem = CM_PROB(0);

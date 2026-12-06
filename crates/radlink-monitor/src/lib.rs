@@ -1,7 +1,7 @@
-//! Device Monitor: memantau perangkat USB, men-debounce event, dan menyiarkannya ke konsumen.
+//! Device Monitor: watches USB devices, debounces events, and broadcasts them to consumers.
 //!
-//! Aturan keamanan: trait [`DeviceSource`] hanya menyediakan pembacaan (`snapshot`).
-//! Tidak ada metode tulis, sehingga deteksi tidak dapat mengirim byte ke perangkat.
+//! Safety rule: the [`DeviceSource`] trait only provides reading (`snapshot`).
+//! There is no write method, so detection cannot send bytes to a device.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
@@ -16,9 +16,9 @@ pub mod platform;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceError {
-    /// Sumber belum tersedia di platform/build ini.
+    /// The source is not available on this platform/build.
     Unsupported(String),
-    /// Kegagalan saat membaca daftar perangkat.
+    /// Failure while reading the device list.
     Failed(String),
 }
 
@@ -30,7 +30,7 @@ impl std::fmt::Display for SourceError {
     }
 }
 
-/// Sumber daftar perangkat USB. Hanya membaca; tidak ada operasi tulis.
+/// Source of the USB device list. Read-only; there are no write operations.
 pub trait DeviceSource: Send + 'static {
     fn snapshot(&mut self) -> Result<Vec<UsbDeviceInfo>, SourceError>;
 }
@@ -38,22 +38,22 @@ pub trait DeviceSource: Send + 'static {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MonitorEvent {
-    /// Perangkat stabil terlihat selama minimal `stable_for`.
+    /// A device has been visible and stable for at least `stable_for`.
     Arrived { device: UsbDeviceInfo },
-    /// Perangkat stabil tidak terlihat selama minimal `stable_for`.
+    /// A stable device has been absent for at least `stable_for`.
     Removed { instance_id: String },
-    /// Status sumber berubah (mis. tidak didukung atau gagal baca).
+    /// The source status changed (e.g. unsupported or read failure).
     SourceStatus { message: String, ok: bool },
 }
 
-/// Debounce berbasis waktu. Pure: waktu disuntikkan dari luar agar dapat diuji.
+/// Time-based debounce. Pure: time is injected from outside so it can be tested.
 pub struct Debouncer {
     stable_for: Duration,
-    /// Perangkat yang terlihat tetapi belum stabil: id -> waktu pertama terlihat.
+    /// Devices seen but not yet stable: id -> time first seen.
     arriving: HashMap<String, (Instant, UsbDeviceInfo)>,
-    /// Perangkat yang sudah diumumkan: id -> info terakhir.
+    /// Devices already announced: id -> last known info.
     announced: BTreeMap<String, UsbDeviceInfo>,
-    /// Perangkat yang sudah diumumkan tetapi hilang: id -> waktu pertama hilang.
+    /// Announced devices that have disappeared: id -> time first missing.
     departing: HashMap<String, Instant>,
 }
 
@@ -67,19 +67,19 @@ impl Debouncer {
         }
     }
 
-    /// Memproses satu snapshot. Mengembalikan event yang sudah stabil.
+    /// Processes one snapshot. Returns the events that have become stable.
     pub fn observe(&mut self, now: Instant, present: &[UsbDeviceInfo]) -> Vec<MonitorEvent> {
         let mut events = Vec::new();
         let present_ids: std::collections::HashSet<&str> =
             present.iter().map(|d| d.instance_id.as_str()).collect();
 
-        // 1. Perangkat yang hadir.
+        // 1. Devices that are present.
         for device in present {
             let id = device.instance_id.clone();
             self.departing.remove(&id);
 
             if let Some(known) = self.announced.get_mut(&id) {
-                // Sudah diumumkan: perbarui info (mis. COM port berubah) tanpa event baru.
+                // Already announced: update the info (e.g. COM port changed) without a new event.
                 *known = device.clone();
                 continue;
             }
@@ -104,10 +104,10 @@ impl Debouncer {
             }
         }
 
-        // 2. Perangkat yang belum stabil lalu hilang: batalkan tanpa event.
+        // 2. Devices that were not yet stable and then vanished: cancel without an event.
         self.arriving.retain(|id, _| present_ids.contains(id.as_str()));
 
-        // 3. Perangkat yang sudah diumumkan lalu hilang.
+        // 3. Devices that were announced and then vanished.
         let missing: Vec<String> = self
             .announced
             .keys()
@@ -126,13 +126,13 @@ impl Debouncer {
         events
     }
 
-    /// Daftar perangkat yang sudah stabil dan diumumkan.
+    /// List of devices that are stable and announced.
     pub fn announced(&self) -> Vec<UsbDeviceInfo> {
         self.announced.values().cloned().collect()
     }
 }
 
-/// Keadaan yang dibaca oleh web/UI.
+/// State read by the web/UI.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct MonitorState {
     pub devices: Vec<UsbDeviceInfo>,
@@ -140,7 +140,7 @@ pub struct MonitorState {
     pub source_message: String,
 }
 
-/// Handle monitor: event untuk langganan, state untuk pembacaan langsung.
+/// Monitor handle: events for subscription, state for direct reading.
 #[derive(Clone)]
 pub struct MonitorHandle {
     events: broadcast::Sender<MonitorEvent>,
@@ -157,7 +157,7 @@ impl MonitorHandle {
     }
 }
 
-/// Satu siklus pembacaan sumber: memperbarui state dan menyiarkan event yang sudah stabil.
+/// One source read cycle: updates the state and broadcasts events that have become stable.
 struct Poller<S: DeviceSource> {
     source: S,
     debouncer: Debouncer,
@@ -176,15 +176,15 @@ impl<S: DeviceSource> Poller<S> {
                     let mut st = self.state.write().expect("monitor state lock");
                     st.devices = announced;
                     st.source_ok = true;
-                    st.source_message = "Sumber perangkat aktif".into();
+                    st.source_message = "Device source active".into();
                 }
                 if self.last_status.as_ref().map(|s| s.0) != Some(true) {
-                    let msg = "Sumber perangkat aktif".to_string();
+                    let msg = "Device source active".to_string();
                     let _ = self.events.send(MonitorEvent::SourceStatus { message: msg.clone(), ok: true });
                     self.last_status = Some((true, msg));
                 }
                 for ev in events_now {
-                    // Tidak ada subscriber bukan error; event hanya tidak terkirim.
+                    // Having no subscribers is not an error; the event is simply not delivered.
                     let _ = self.events.send(ev);
                 }
             }
@@ -205,11 +205,11 @@ impl<S: DeviceSource> Poller<S> {
     }
 }
 
-/// Menjalankan monitor pada thread latar. Thread ini hanya membaca sumber dan menyiarkan event.
+/// Runs the monitor on a background thread. This thread only reads the source and broadcasts events.
 ///
-/// Pembacaan pertama dilakukan sinkron sebelum fungsi ini kembali, sehingga `state()` sudah
-/// terisi saat pemanggil mulai berlangganan. Thread sengaja tidak memakai runtime tokio:
-/// pembacaan perangkat bersifat blocking (SetupAPI).
+/// The first read is performed synchronously before this function returns, so `state()` is
+/// already populated when the caller subscribes. The thread deliberately does not use the tokio runtime:
+/// device reads are blocking (SetupAPI).
 pub fn start<S: DeviceSource>(source: S, poll_every: Duration, stable_for: Duration) -> MonitorHandle {
     let (events, _) = broadcast::channel(256);
     let state = Arc::new(RwLock::new(MonitorState::default()));

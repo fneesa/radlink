@@ -1,57 +1,59 @@
-# Keputusan — Lini Produk Gateway
+# Decisions — Gateway Product Line
 
-Status: Tahap 0 (audit). Belum ada kode gateway. Tanggal: 2026-12-07.
+Status: stage 1 in progress (logic + mocks + simulated server). No hardware integration. Updated: 2026-12-07.
 
-## Keputusan terkunci dari pemilik proyek
+## Locked decisions from the project owner
 
-| ID | Keputusan | Sumber |
-|----|-----------|--------|
-| G-01 | Nama repo dan produk tetap **RADLINK** (`fneesa/radlink`). Tidak ada perubahan nama. | Pengguna |
-| G-02 | **Satu workspace, dua lini produk**: *Programming* (setel radio) dan *Gateway* (bridge/base station). | Pengguna |
-| G-03 | Kedua lini harus punya versi **Windows dan Linux**. | Pengguna |
-| G-04 | Alur produk: radio disetel di Programming, lalu diarahkan ke Gateway. | Pengguna |
+| ID | Decision | Source |
+|----|----------|--------|
+| G-01 | The repo and product name stay **RADLINK** (`fneesa/radlink`). No rename. | Owner |
+| G-02 | **One workspace, two product lines**: *Programming* (configure radios) and *Gateway* (bridge/base station). | Owner |
+| G-03 | Both lines must have **Windows and Linux** versions. | Owner |
+| G-04 | Product flow: a radio is configured in Programming, then pointed at the Gateway. | Owner |
+| G-05 | The repo and the application use **English** (code, comments, UI text, docs). | Owner |
 
-## Keputusan dari master prompt Gateway (baseline)
+## Decisions from the Gateway master prompt (baseline)
 
-Rust; Tokio; Axum; audio CPAL (ALSA di Linux); PostgreSQL untuk konfigurasi/profil/audit; UI web ringan terpisah dari core; tanpa Kubernetes/Redis/Kafka; tanpa SIP/VoIP/WebRTC; pilot dua SCOM FC10 PRO (VHF + UHF) dengan soundcard USB terpisah dan PTT independen; antena Mode A (dual, default) dan Mode B (single, opsional, tanpa klaim TX simultan); TX arbitration/interlock konservatif; PTT mati saat start dan dilepas saat shutdown/error; AutoTone Sync Mode A hanya analog; DMR hanya roadmap (Tahap 5); status kompatibilitas SUPPORTED/PARTIAL/EXPERIMENTAL/UNVERIFIED/UNSUPPORTED; Apache-2.0 diusulkan (belum dikonfirmasi).
+Rust; Tokio; Axum; CPAL audio (ALSA on Linux); PostgreSQL for configuration/profiles/audit; a light web UI separated from the core; no Kubernetes/Redis/Kafka; no SIP/VoIP/WebRTC; pilot of two SCOM FC10 PRO radios (VHF + UHF) with separate USB soundcards and independent PTT; antenna Mode A (dual, default) and Mode B (single, optional, no simultaneous-TX claim); conservative TX arbitration/interlock; PTT off at start and released on shutdown/error; AutoTone Sync Mode A is analog only; DMR is roadmap only (stage 5); compatibility statuses SUPPORTED/PARTIAL/EXPERIMENTAL/UNVERIFIED/UNSUPPORTED; Apache-2.0 proposed (not yet confirmed).
 
-## Dampak G-03 pada baseline (perlu dicatat, belum dibahas)
+## Impact of G-03 on the baseline (recorded, not yet discussed)
 
-Master prompt menyebut target Linux/Debian. G-03 memperluasnya ke Windows. Konsekuensi yang harus diputuskan sebelum Tahap 1 gateway:
+The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequences to decide before gateway stage 2:
 
-1. **Audio**: CPAL mendukung Windows (WASAPI) dan Linux (ALSA). Dapat satu basis kode, tetapi identifikasi perangkat stabil berbeda per OS (Linux: by-path/serial USB; Windows: endpoint ID). Perlu lapisan identifikasi per OS.
-2. **PTT**: metode berbeda per OS (GPIO/serial RTS/DTR/HID). Antarmuka `PttAdapter` sama, implementasi per OS. Metode PTT belum diverifikasi untuk FC10 PRO.
-3. **Service**: Linux memakai systemd; Windows memakai Windows Service. Keduanya wajib melepas PTT saat berhenti.
-4. **PostgreSQL di Windows**: lebih berat untuk pilot kecil. Usulan: repositori konfigurasi lewat trait, PostgreSQL sebagai backend utama; keputusan backend Windows menunggu persetujuan.
-5. **UI**: gateway memakai dashboard web (sama di kedua OS). GPUI tetap hanya untuk aplikasi desktop Programming di Windows.
-6. **Kendala build Linux GPUI**: `xattr 0.2.3` gagal di mesin Linux ini (lihat riwayat). Linux untuk Programming desktop belum terbukti; antarmuka web Programming adalah jalur Linux yang sudah berjalan.
+1. **Audio**: CPAL supports Windows (WASAPI) and Linux (ALSA). One code base is possible, but stable device identification differs per OS (Linux: by-path/USB serial; Windows: endpoint ID). A per-OS identification layer is needed.
+2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same, the implementation is per OS. The PTT method is unverified for the FC10 PRO.
+3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping.
+4. **PostgreSQL on Windows**: heavier for a small pilot. Proposal: configuration storage behind a trait, PostgreSQL as the main backend; the Windows backend decision awaits approval.
+5. **UI**: the gateway uses a web dashboard (same on both OSes). GPUI stays only for the Windows Programming desktop app.
+6. **GPUI Linux build limitation**: `xattr 0.2.3` fails on the Linux development machine. Linux for the Programming desktop app is unproven; the Programming web interface is the Linux path that already works.
 
-## Alur Programming → Gateway (G-04), batasan desain
+## Programming → Gateway flow (G-04), design limits
 
-- Programming menghasilkan **berkas profil radio** (model, band, tone RX/TX, catatan kabel) yang diimpor Gateway dengan validasi.
-- Hanya data yang berasal dari baca radio terverifikasi atau input operator yang masuk profil; tidak ada nilai tebakan.
-- Gateway tidak menulis ke radio. Penyetelan hanya dari Programming, dengan gerbang keselamatan yang sudah ada.
-- Status per kapabilitas tetap jujur: profil yang belum diuji ditandai `UNVERIFIED`.
+- Programming produces a **radio profile file** (model, band, RX/TX tone, cable notes) that the Gateway imports with validation.
+- Only data from a verified radio read or operator input enters a profile; no guessed values.
+- The Gateway never writes to a radio. Configuration happens only from Programming, through the existing safety gates.
+- Per-capability status stays honest: a profile that has not been tested is marked `UNVERIFIED`.
 
-## Pertanyaan terbuka
+## Open questions
 
-- Backend DB di Windows (G-03 poin 4).
-- Lisensi Apache-2.0: konfirmasi sebelum publikasi.
-- Apakah FC10 PRO punya protokol programming (menentukan apakah Programming bisa menyetel tone, atau hanya instruksi manual).
+- DB backend on Windows (G-03 point 4).
+- Apache-2.0 licence: confirm before publishing.
+- Whether the FC10 PRO has a programming protocol (decides whether Programming can set tones, or only give manual instructions).
 
-## Status Tahap 1 (2026-12-07)
+## Stage 1 status (2026-12-07)
 
-Default usulan dipakai untuk memulai (belum dikonfirmasi pengguna secara rinci): satu basis kode, `PttLine` sebagai antarmuka, penyimpanan lewat trait. Sudah ada, hanya logika + mock (bukan bukti hardware):
-- `radlink-ptt`: state per radio, watchdog, interlock eksklusif (TX simultan hanya dengan bukti RF tertulis), lepas darurat, fail-safe saat startup/Drop/disconnect, audit. 10 tes.
-- `radlink-bridge`: MonitorOnly / SimulatedBridge / ControlledBridge (butuh semua `SafetyChecks`), anti-loop, penguncian sumber setelah timeout. 9 tes.
+Proposed defaults were used to start (not yet confirmed in detail by the owner): one code base, `PttLine` as the interface, storage behind a trait. What exists is logic + mocks only (not hardware evidence):
+- `radlink-ptt`: per-radio state, watchdog, exclusive interlock (simultaneous TX only with written RF evidence), emergency release, fail-safe on startup/Drop/disconnect, audit. 10 tests.
+- `radlink-bridge`: MonitorOnly / SimulatedBridge / ControlledBridge (needs every `SafetyChecks` item), anti-loop, source lock-out after timeout. 9 tests.
 
-Belum ada: audio (CPAL/ALSA, butuh `libasound2-dev`), PostgreSQL, API/dashboard gateway, AutoTone dari audio (deteksi tone), adapter PTT fisik, layanan systemd/Windows.
+## Configuration status (2026-12-07)
 
-## Status konfigurasi (2026-12-07)
-`radlink-config` + `configs/gateway.example.toml`: TOML dengan validasi (id unik, satu radio per band, pemilih audio stabil wajib, batas TX 1–600 dtk, aturan bridge merujuk radio yang ada, TX simultan butuh bukti RF dan tidak dengan antena tunggal, `controlled_bridge` ditolak selama radio `unverified`/PTT belum terverifikasi, token hanya nama variabel lingkungan). 10 tes. Pemilih audio pada contoh masih placeholder.
+`radlink-config` + `configs/gateway.example.toml`: TOML with validation (unique ids, one radio per band, a stable audio selector is required, TX limit 1–600 s, bridge rules must reference existing radios, simultaneous TX needs RF evidence and is not allowed with a single antenna, `controlled_bridge` is refused while a radio is `unverified` or its PTT is unverified, tokens are only environment variable names). 10 tests. The audio selectors in the example are still placeholders.
 
-## Status server gateway (2026-12-07)
-`radlink-gateway` (Axum): `/healthz`, `/readyz`, `/api/status`, `/api/audit`, `/api/config` (admin), `/api/tx/{request,release,emergency-release}`, `/api/sim/rx`, dashboard `/`. Token Bearer dari variabel lingkungan (min. 16 karakter, tanpa default), peran admin/operator, rate limit 20 perintah/10 dtk, header `X-Operator` wajib untuk perintah kontrol (masuk audit), watchdog 200 ms, shutdown melepas PTT, bind default 127.0.0.1. **Backend selalu `simulated`**; start ditolak untuk `controlled_bridge` atau metode PTT fisik. 11 tes + uji asap manual. Belum ada: TLS (taruh di belakang reverse proxy), perlindungan replay, impor konfigurasi, penyimpanan audit permanen, audio nyata.
+## Gateway server status (2026-12-07)
 
-## Status audio (2026-12-07)
-`radlink-audio`: enumerasi CPAL/ALSA, pemilihan perangkat (AND semua pemilih, ambiguitas ditolak, urutan tidak berpengaruh), meter level dBFS, deteksi clipping dan senyap, ring buffer dengan hitung underrun/overrun dan latensi, sumber sinus sintetis, loopback sintetis. 13 tes. Endpoint gateway `/api/audio/devices`. Belum ada: stream capture/playback ke perangkat, penanganan banyak-PCM-per-kartu, reconnect saat perangkat putus.
+`radlink-gateway` (Axum): `/healthz`, `/readyz`, `/api/status`, `/api/audit`, `/api/config` (admin), `/api/tx/{request,release,emergency-release}`, `/api/sim/rx`, `/api/audio/devices`, dashboard at `/`. Bearer tokens from environment variables (minimum 16 characters, no defaults), admin/operator roles, rate limit of 20 commands per 10 s, the `X-Operator` header is required for control commands (it goes into the audit), 200 ms watchdog, shutdown releases PTT, binds to 127.0.0.1 by default. **The backend is always `simulated`**; start-up is refused for `controlled_bridge` or a physical PTT method. 12 tests + a manual smoke test. Not yet present: TLS (put it behind a reverse proxy), replay protection, configuration import, persistent audit storage.
+
+## Audio status (2026-12-07)
+
+`radlink-audio`: CPAL/ALSA enumeration, device selection (AND of all selectors, ambiguity refused, order-independent), dBFS level meter, clipping and silence detection, a ring buffer that counts underruns/overruns and reports latency, a synthetic sine source, a synthetic loopback. 13 tests. Gateway endpoint `/api/audio/devices`. Not yet present: capture/playback streams to a device, handling of many PCMs per card, reconnect when a device drops.

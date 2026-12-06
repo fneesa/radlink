@@ -1,13 +1,13 @@
-//! Engine bridging VHF <-> UHF (simulasi). Meneruskan aktivitas RX satu radio menjadi permintaan
-//! TX pada radio lain lewat `Fleet` (interlock, watchdog, audit tetap berlaku).
+//! VHF <-> UHF bridging engine (simulation). Turns one radio's RX activity into a TX request
+//! on another radio through `Fleet` (interlock, watchdog, and audit still apply).
 //!
 //! Mode:
-//! - `MonitorOnly`: tidak pernah meminta PTT.
-//! - `SimulatedBridge`: meminta PTT; pemanggil wajib memakai `PttLine` tiruan.
-//! - `ControlledBridge`: hanya dapat dibuat dengan `SafetyChecks` lengkap dan izin operator.
+//! - `MonitorOnly`: never requests PTT.
+//! - `SimulatedBridge`: requests PTT; the caller must use a mock `PttLine`.
+//! - `ControlledBridge`: can only be created with complete `SafetyChecks` and operator authorisation.
 //!
-//! Anti-loop: radio yang sedang dipancarkan oleh bridge tidak boleh menjadi sumber (menolak
-//! gema/umpan balik), dan sumber yang tujuannya kena timeout dikunci sampai RX-nya berhenti.
+//! Anti-loop: a radio that the bridge is transmitting on may not become a source (rejecting
+//! echo/feedback), and a source whose destination timed out is locked out until its RX stops.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -21,7 +21,7 @@ pub struct Rule {
     pub enabled: bool,
 }
 
-/// Pemeriksaan keselamatan yang wajib lulus untuk `ControlledBridge`.
+/// Safety checks that must pass for `ControlledBridge`.
 #[derive(Debug, Clone)]
 pub struct SafetyChecks {
     pub config_validated: bool,
@@ -83,7 +83,7 @@ pub enum BlockReason {
 pub struct Bridge {
     mode: Mode,
     rules: Vec<Rule>,
-    /// tujuan -> sumber yang sedang diteruskan
+    /// destination -> source currently being forwarded
     active: HashMap<RadioId, RadioId>,
     locked_out: HashSet<RadioId>,
 }
@@ -93,7 +93,7 @@ impl Bridge {
         Self { mode, rules, active: HashMap::new(), locked_out: HashSet::new() }
     }
 
-    /// Rule dua arah = dua rule satu arah.
+    /// A two-way rule = two one-way rules.
     pub fn bidirectional(a: RadioId, b: RadioId) -> Vec<Rule> {
         vec![Rule { from: a, to: b, enabled: true }, Rule { from: b, to: a, enabled: true }]
     }
@@ -106,7 +106,7 @@ impl Bridge {
         }
     }
 
-    /// Dipanggil saat status squelch/RX sebuah radio berubah.
+    /// Called when a radio's squelch/RX status changes.
     pub fn on_rx<L: PttLine>(
         &mut self,
         fleet: &mut Fleet<L>,
@@ -134,7 +134,7 @@ impl Bridge {
             return out;
         };
         for to in targets {
-            // Anti-loop: radio yang dipancarkan bridge tidak boleh jadi sumber.
+            // Anti-loop: a radio the bridge is transmitting on may not be a source.
             if self.active.contains_key(&radio) {
                 out.push(BridgeEvent::Blocked { from: radio, to, reason: BlockReason::Loop });
                 continue;
@@ -154,7 +154,7 @@ impl Bridge {
         out
     }
 
-    /// Dipanggil berkala setelah `fleet.tick`: tujuan yang dilepas watchdog mengunci sumbernya.
+    /// Called periodically after `fleet.tick`: a destination released by the watchdog locks out its source.
     pub fn sync<L: PttLine>(&mut self, fleet: &Fleet<L>) -> Vec<BridgeEvent> {
         let dropped: Vec<(RadioId, RadioId)> = self
             .active
@@ -205,7 +205,7 @@ mod tests {
         let mut br = Bridge::new(Mode::MonitorOnly, Bridge::bidirectional(VHF, UHF));
         let ev = br.on_rx(&mut f, VHF, true, Instant::now());
         assert_eq!(ev, vec![BridgeEvent::Monitored { from: VHF }]);
-        assert_eq!((a.history.lock().unwrap().len(), b.history.lock().unwrap().len()), (1, 1)); // hanya lepas saat startup
+        assert_eq!((a.history.lock().unwrap().len(), b.history.lock().unwrap().len()), (1, 1)); // only the release at startup
         assert!(!f.is_tx(UHF));
     }
 
@@ -242,7 +242,7 @@ mod tests {
         let mut br = Bridge::new(Mode::SimulatedBridge, Bridge::bidirectional(VHF, UHF));
         let t = Instant::now();
         br.on_rx(&mut f, VHF, true, t);
-        // UHF (sedang TX karena bridge) tiba-tiba melaporkan RX: tidak boleh memicu VHF.
+        // UHF (transmitting because of the bridge) suddenly reports RX: it must not trigger VHF.
         let ev = br.on_rx(&mut f, UHF, true, t);
         assert_eq!(ev, vec![BridgeEvent::Blocked { from: UHF, to: VHF, reason: BlockReason::Loop }]);
         assert!(!f.is_tx(VHF));
@@ -253,7 +253,7 @@ mod tests {
     fn interlock_denial_is_reported_not_forced() {
         let (mut f, ..) = fleet();
         let op = Authorization::new("manual").unwrap();
-        f.request_tx(UHF, Instant::now(), &op).unwrap(); // UHF sudah TX manual
+        f.request_tx(UHF, Instant::now(), &op).unwrap(); // UHF is already in manual TX
         let mut br = Bridge::new(Mode::SimulatedBridge, vec![Rule { from: UHF, to: VHF, enabled: true }]);
         let ev = br.on_rx(&mut f, UHF, true, Instant::now());
         assert_eq!(
@@ -271,10 +271,10 @@ mod tests {
         f.tick(t + Duration::from_secs(5));
         assert_eq!(b.last(), Some(false));
         assert_eq!(br.sync(&f), vec![BridgeEvent::Stopped { from: VHF, to: UHF }]);
-        // RX VHF masih aktif: percobaan ulang ditolak.
+        // VHF RX is still active: the retry is refused.
         let ev = br.on_rx(&mut f, VHF, true, t + Duration::from_secs(6));
         assert_eq!(ev, vec![BridgeEvent::Blocked { from: VHF, to: UHF, reason: BlockReason::LockedOut }]);
-        // RX berhenti membuka kunci.
+        // RX stopping unlocks it.
         br.on_rx(&mut f, VHF, false, t + Duration::from_secs(7));
         assert_eq!(br.on_rx(&mut f, VHF, true, t + Duration::from_secs(8)).len(), 1);
     }

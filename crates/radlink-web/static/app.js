@@ -1,22 +1,22 @@
-// RADLINK web UI. Tanpa framework dan tanpa build step.
-// Semua teks dimasukkan dengan textContent agar aman dari injeksi HTML.
+// RADLINK web UI. No framework and no build step.
+// All text is inserted with textContent to be safe from HTML injection.
 (function () {
   "use strict";
 
   const STEP_LABELS = [
     ["usb", "USB"],
     ["driver", "Driver"],
-    ["port", "Port COM"],
-    ["cable", "Kabel"],
+    ["port", "COM port"],
+    ["cable", "Cable"],
     ["radio", "Radio"],
   ];
 
   const STATE_LABELS = {
-    done: "Selesai",
-    warning: "Perlu perhatian",
-    failed: "Gagal",
-    pending: "Menunggu",
-    not_available: "Belum tersedia",
+    done: "Done",
+    warning: "Needs attention",
+    failed: "Failed",
+    pending: "Pending",
+    not_available: "Not available",
   };
 
   const MAX_LOG = 50;
@@ -32,7 +32,7 @@
 
   function setConn(ok) {
     const pill = $("conn");
-    pill.textContent = ok ? "Tersambung" : "Terputus — mencoba lagi…";
+    pill.textContent = ok ? "Connected" : "Disconnected — retrying…";
     pill.className = ok ? "pill live" : "pill muted";
   }
 
@@ -73,7 +73,7 @@
     return n.toString(16).toUpperCase().padStart(4, "0");
   }
 
-  // Tampilan saja: serial hanya menampilkan 4 karakter terakhir.
+  // Display only: the serial shows just its last 4 characters.
   function maskSerial(serial) {
     if (!serial) return "—";
     return serial.length <= 4 ? "****" : "****" + serial.slice(-4);
@@ -81,20 +81,20 @@
 
   function render(state) {
     const mode = $("mode");
-    mode.textContent = state.mode === "demo" ? "Mode demo (simulasi)" : "Perangkat nyata";
+    mode.textContent = state.mode === "demo" ? "Demo mode (simulated)" : "Real device";
     mode.className = "pill " + (state.mode === "demo" ? "demo" : "live");
 
     $("source-message").textContent = state.source_message
-      || (state.source_ok ? "Sumber perangkat aktif" : "Sumber tidak tersedia");
+      || (state.source_ok ? "Device source active" : "Source unavailable");
 
     const container = $("devices");
     container.replaceChildren();
     if (state.devices.length === 0) {
       const empty = el("div", "card empty");
-      empty.appendChild(el("p", "big", state.source_ok ? "Menunggu perangkat" : "Sumber tidak tersedia"));
+      empty.appendChild(el("p", "big", state.source_ok ? "Waiting for device" : "Source unavailable"));
       empty.appendChild(el("p", null, state.source_ok
-        ? "Colok kabel USB ke komputer. Tidak perlu menekan tombol pada HT."
-        : "Deteksi belum dapat berjalan pada mode ini."));
+        ? "Plug the USB cable into the computer. No need to press any button on the radio."
+        : "Detection cannot run in this mode yet."));
       container.appendChild(empty);
     } else {
       for (const view of state.devices) container.appendChild(renderDevice(view));
@@ -102,7 +102,7 @@
   }
 
   function addLog(text) {
-    const time = new Date().toLocaleTimeString("id-ID");
+    const time = new Date().toLocaleTimeString("en-GB");
     log.unshift(time + " — " + text);
     if (log.length > MAX_LOG) log.length = MAX_LOG;
     const list = $("log");
@@ -111,8 +111,8 @@
 
   function describeEvent(ev) {
     switch (ev.type) {
-      case "arrived": return "Perangkat stabil terdeteksi: " + ev.device.description;
-      case "removed": return "Perangkat dilepas";
+      case "arrived": return "Stable device detected: " + ev.device.description;
+      case "removed": return "Device removed";
       case "source_status": return ev.message;
       default: return "Event: " + ev.type;
     }
@@ -124,7 +124,7 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       render(await res.json());
     } catch (err) {
-      addLog("Gagal mengambil status: " + err.message);
+      addLog("Failed to fetch status: " + err.message);
     }
   }
 
@@ -137,12 +137,12 @@
         const ev = JSON.parse(msg.data);
         addLog(describeEvent(ev));
       } catch (_) {
-        addLog("Event tidak dapat dibaca");
+        addLog("Event could not be read");
       }
       refresh();
     });
     es.addEventListener("resync", () => {
-      addLog("Sebagian event terlewat; status dimuat ulang");
+      addLog("Some events were missed; status reloaded");
       refresh();
     });
   }
