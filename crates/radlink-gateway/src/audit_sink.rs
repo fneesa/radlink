@@ -92,6 +92,10 @@ pub mod tests {
 
     #[test]
     fn unwritable_path_fails_at_open() {
-        assert!(JsonlFileSink::open(Path::new("/proc/radlink-nope/a.jsonl")).is_err());
+        // A regular file used as a directory component cannot be created on any OS.
+        let file = std::env::temp_dir().join(format!("radlink-audit-notdir-{}", std::process::id()));
+        fs::write(&file, b"x").unwrap();
+        assert!(JsonlFileSink::open(&file.join("a.jsonl")).is_err());
+        let _ = fs::remove_file(&file);
     }
 }
