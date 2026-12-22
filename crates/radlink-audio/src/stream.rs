@@ -50,7 +50,7 @@ pub struct OpenStream {
     pub format: StreamFormat,
 }
 
-pub trait StreamBackend: Send {
+pub trait StreamBackend {
     fn open_capture(&self, device_id: &str, data: CaptureFn, event: EventFn) -> Result<OpenStream, AudioError>;
     fn open_playback(&self, device_id: &str, data: PlaybackFn, event: EventFn) -> Result<OpenStream, AudioError>;
 }
@@ -445,6 +445,22 @@ fn find_device(id: &str) -> Result<cpal::Device, AudioError> {
     cpal::default_host().device_by_id(&id).ok_or_else(|| AudioError::Backend(format!("device {id} not found")))
 }
 
+/// CPAL's default on ALSA is the driver's smallest usual buffer, often 2 x 5 ms. That loses most of
+/// the audio in a virtual machine or on a busy computer. Windows chooses a sound size by itself.
+fn with_buffer(supported: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+    let mut c = supported.config();
+    if let (true, cpal::SupportedBufferSize::Range { min, max }) = (cfg!(target_os = "linux"), supported.buffer_size())
+    {
+        c.buffer_size = cpal::BufferSize::Fixed(period_frames(c.sample_rate, *min, *max));
+    }
+    c
+}
+
+/// 20 ms per block; the driver keeps two of them.
+fn period_frames(sample_rate: u32, min: u32, max: u32) -> u32 {
+    (sample_rate / 50).min(max).max(min)
+}
+
 /// Calls a generic function with the Rust type of a CPAL sample format.
 macro_rules! with_sample_type {
     ($format:expr, $f:ident ( $($arg:expr),* )) => {
@@ -521,8 +537,10 @@ impl StreamBackend for CpalBackend {
         let dev = find_device(device_id)?;
         let supported = dev.default_input_config().map_err(backend_err)?;
         let format = StreamFormat { sample_rate: supported.sample_rate(), channels: supported.channels() };
-        let stream =
-            with_sample_type!(supported.sample_format(), open_input(&dev, supported.config(), format, data, event))?;
+        let stream = with_sample_type!(
+            supported.sample_format(),
+            open_input(&dev, with_buffer(&supported), format, data, event)
+        )?;
         stream.play().map_err(backend_err)?;
         Ok(OpenStream { handle: Box::new(stream), format })
     }
@@ -531,8 +549,10 @@ impl StreamBackend for CpalBackend {
         let dev = find_device(device_id)?;
         let supported = dev.default_output_config().map_err(backend_err)?;
         let format = StreamFormat { sample_rate: supported.sample_rate(), channels: supported.channels() };
-        let stream =
-            with_sample_type!(supported.sample_format(), open_output(&dev, supported.config(), format, data, event))?;
+        let stream = with_sample_type!(
+            supported.sample_format(),
+            open_output(&dev, with_buffer(&supported), format, data, event)
+        )?;
         stream.play().map_err(backend_err)?;
         Ok(OpenStream { handle: Box::new(stream), format })
     }
@@ -750,6 +770,14 @@ mod tests {
         assert_eq!(s.queue(&vec![0.1; cap + 10]), cap);
         assert_eq!(s.metrics().overruns, 1);
         assert_eq!(s.metrics().latency_ms, Some(MAX_QUEUE_MS as f32));
+    }
+
+    #[test]
+    fn blocks_last_20_ms_within_what_the_device_allows() {
+        assert_eq!(period_frames(48_000, 32, 8192), 960);
+        assert_eq!(period_frames(8_000, 32, 8192), 160);
+        assert_eq!(period_frames(48_000, 1024, 8192), 1024);
+        assert_eq!(period_frames(192_000, 32, 2048), 2048);
     }
 
     #[test]

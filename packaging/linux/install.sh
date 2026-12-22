@@ -5,6 +5,16 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || { echo "run this as root" >&2; exit 1; }
 
+if ldd "$here/radlink-gateway" | grep -q 'libasound.so.2 => not found' && command -v apt-get >/dev/null; then
+    apt-get update -qq || true
+    # Debian 13 and Ubuntu 24.04 renamed the package.
+    apt-get install -y libasound2t64 || apt-get install -y libasound2 || true
+fi
+if ldd "$here/radlink-gateway" | grep 'not found' >&2; then
+    echo "install the libraries above first; nothing was changed" >&2
+    exit 1
+fi
+
 getent passwd radlink >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin radlink
 install -d -m 0750 -o root -g radlink /etc/radlink
 if [ -e /usr/local/bin/radlink-gateway ]; then
@@ -23,5 +33,7 @@ if [ ! -e /etc/radlink/gateway.env ]; then
         "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >/etc/radlink/gateway.env
 fi
 systemctl daemon-reload
-echo "Installed. Edit /etc/radlink/gateway.toml, then: systemctl enable --now radlink-gateway"
+echo "Installed. Next, choose the sound cards and start the gateway:"
+echo "  radlink-gateway --setup-audio --config /etc/radlink/gateway.toml"
+echo "  systemctl enable --now radlink-gateway"
 echo "The generated tokens are in /etc/radlink/gateway.env (readable by root only)."

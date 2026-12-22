@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use radlink_config::AudioSelector;
 
-use crate::devices::{resolve, DeviceInfo, Direction, Resolution};
+use crate::devices::{resolve_all, DeviceInfo, Direction, Resolution};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotState {
@@ -75,8 +75,10 @@ impl SelectionTracker {
     pub fn observe(&mut self, now: Instant, devices: &[DeviceInfo]) -> Vec<AudioEvent> {
         let stable_for = self.stable_for;
         let mut events = Vec::new();
-        for slot in &mut self.slots {
-            let current = match resolve(devices, &slot.selector, slot.direction) {
+        let wanted: Vec<_> = self.slots.iter().map(|s| (s.direction, &s.selector)).collect();
+        let found = resolve_all(devices, &wanted);
+        for (slot, resolution) in self.slots.iter_mut().zip(found) {
+            let current = match resolution {
                 Resolution::Found(d) => SlotState::Present { id: d.id, name: d.name },
                 Resolution::Ambiguous(v) => SlotState::Ambiguous { count: v.len() },
                 Resolution::NotFound => SlotState::Missing,
@@ -128,17 +130,16 @@ mod tests {
         DeviceInfo {
             id: id.into(),
             name: name.into(),
-            manufacturer: None,
-            address: None,
             supports_input: true,
             supports_output: true,
             default_sample_rate: Some(48_000),
             default_channels: Some(1),
+            ..Default::default()
         }
     }
 
     fn sel(name: &str) -> AudioSelector {
-        AudioSelector { by_path: None, usb_serial: None, name_contains: Some(name.into()) }
+        AudioSelector { name_contains: Some(name.into()), ..Default::default() }
     }
 
     fn tracker() -> SelectionTracker {

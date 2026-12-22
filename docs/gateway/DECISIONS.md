@@ -24,7 +24,8 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequenc
 1. **Audio**: CPAL supports Windows (WASAPI) and Linux (ALSA). One code base is possible, but stable device identification differs per OS (Linux: by-path/USB serial; Windows: endpoint ID). A per-OS identification layer is needed.
 2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same, the implementation is per OS. The PTT method is unverified for the FC10 PRO.
 3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping. *(Done 2026-12-22.)*
-4. **PostgreSQL on Windows**: heavier for a small pilot. Proposal: configuration storage behind a trait, PostgreSQL as the main backend; the Windows backend decision awaits approval.
+4. **PostgreSQL**: *(Decided 2026-12-22.)* Local first on both systems: configuration is a file and the audit log a local file. PostgreSQL is an optional central archive, never needed to operate a radio, so Windows needs no database.
+   **Updates on Windows** *(2026-12-22, owner)*: installed copies update themselves from every release, and every change on `main` is a release. An own Ed25519 key signs the update description, because the installer has no code-signing certificate and runs as SYSTEM. Linux is updated by hand.
 5. **UI**: the gateway uses a web dashboard (same on both OSes). GPUI stays only for the Windows Programming desktop app.
 6. **GPUI Linux build limitation**: `xattr 0.2.3` fails on the Linux development machine. Linux for the Programming desktop app is unproven; the Programming web interface is the Linux path that already works.
 
@@ -37,7 +38,6 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequenc
 
 ## Open questions
 
-- DB backend on Windows (G-03 point 4).
 - Whether the FC10 PRO has a programming protocol (decides whether Programming can set tones, or only give manual instructions).
 
 ## Stage 1 status (2026-12-07)
@@ -80,7 +80,7 @@ Unverified: behaviour with real USB soundcards (see the ALSA multiple-PCM ambigu
 
 PTT and audio events are persisted by an `AuditSink` (append-only JSON lines, default `audit/gateway-audit.jsonl`, override with `--audit-file`; the file must be writable at startup or the gateway refuses to start). Each record carries a UTC timestamp derived from the process start time plus elapsed monotonic time, so it can drift from wall clock if the system clock is stepped. If a write fails, PTT release keeps working but new TX is refused (503) until a later write succeeds; missed entries are then written. `/api/status` reports `audit_persisted`.
 
-Not done: PostgreSQL sink (needs your approval and a dedicated database/role), log rotation, tamper protection (the file is plain append-only, not signed).
+Not done at that time: PostgreSQL, log rotation, tamper protection. All three were added on 2026-12-22.
 
 ## Configuration import (2026-12-07)
 

@@ -1,5 +1,6 @@
 # Example gateway configuration. Conservative: everything UNVERIFIED, monitor only, exclusive TX.
-# Contains no frequencies, pinouts, or secrets. Fill in the audio selectors to match real devices.
+# Contains no frequencies, pinouts, or secrets.
+# Choose the sound cards with `radlink-gateway --setup-audio`.
 
 gateway_id   = "gateway-01"      # written to every audit record
 antenna_mode = "dual_external"   # default; "single" only with a verified combiner
@@ -22,6 +23,15 @@ remote_access = "disabled"       # "behind_tls_proxy" allows a non-local --addr;
 capture = false                  # true: open capture streams, show levels, and require them for TX
                                  # (also needed for AutoTone detection)
 
+# Copy the audit log to a central PostgreSQL (docs/gateway/OPERATIONS.md). Optional: without the
+# database the gateway keeps working and catches up later.
+# [archive]
+# url_file = "configs/database-url"   # postgres://gateway_01:<password>@db.example.org/radlink
+
+# Sound cards: internal, USB or any mix. `auto` uses the only real card of this computer and chooses
+# nothing if that is not certain. `--setup-audio` replaces it with, for example:
+#   by_path = "pci-0000:00:14.0-usb-2"   # the place of the card, see --list-audio
+#   channel = "left"                     # with "right" for a second radio on the same stereo card
 [[radios]]
 id = 1
 name = "Radio VHF"
@@ -29,9 +39,9 @@ band = "vhf"
 model = "SCOM FC10 PRO"
 max_tx_secs = 60
 [radios.audio_in]
-name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
+auto = true
 [radios.audio_out]
-name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
+auto = true
 # Tones you KNOW this radio can be set to. Without it AutoTone only reports what it hears.
 # [radios.tones]
 # ctcss = true
@@ -44,9 +54,9 @@ band = "uhf"
 model = "SCOM FC10 PRO"
 max_tx_secs = 60
 [radios.audio_in]
-name_contains = "REPLACE-WITH-UHF-SOUNDCARD-NAME"
+auto = true
 [radios.audio_out]
-name_contains = "REPLACE-WITH-UHF-SOUNDCARD-NAME"
+auto = true
 
 [[bridges]]
 from = 1

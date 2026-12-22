@@ -37,16 +37,55 @@ pub enum CompatStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioSelector {
+    /// Use the only real sound card of this computer. If there are several, nothing is chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// Where the card is connected, as shown by `radlink-gateway --list-audio`, or part of its ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usb_serial: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_contains: Option<String>,
+    /// One side of a stereo card, so that two radios can share it. Without it: the whole card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Channel>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    Left,
+    Right,
+}
+
+impl Channel {
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Whether two radios with these settings would hear the same thing on one card.
+    pub fn overlap(a: Option<Self>, b: Option<Self>) -> bool {
+        a.is_none() || b.is_none() || a == b
+    }
 }
 
 impl AudioSelector {
-    fn is_empty(&self) -> bool {
+    fn names_a_card(&self) -> bool {
         [&self.by_path, &self.usb_serial, &self.name_contains]
             .iter()
-            .all(|f| f.as_deref().is_none_or(|s| s.trim().is_empty()))
+            .any(|f| f.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.auto && !self.names_a_card()
+    }
+
+    fn collides(&self, o: &Self) -> bool {
+        // Several `auto` radios are allowed: the gateway asks for a choice instead of guessing.
+        self.names_a_card()
+            && Channel::overlap(self.channel, o.channel)
+            && Self { channel: None, ..self.clone() } == Self { channel: None, ..o.clone() }
     }
 }
 
@@ -175,6 +214,17 @@ pub struct AudioConfig {
     pub capture: bool,
 }
 
+/// Copies the audit log to a central PostgreSQL. The gateway works without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveConfig {
+    /// File with the connection URL. It holds a password, so it is not part of this file.
+    pub url_file: String,
+    /// PEM file with the CA of the database server; without it the system's CAs are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
@@ -189,6 +239,8 @@ pub struct GatewayConfig {
     pub network: NetworkConfig,
     #[serde(default)]
     pub audio: AudioConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveConfig>,
     #[serde(default)]
     pub radios: Vec<RadioConfig>,
     #[serde(default)]
@@ -240,8 +292,14 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         if r.audio_in.is_empty() || r.audio_out.is_empty() {
             bad(
                 format!("{p}.audio"),
-                "audio_in/audio_out must have a stable selector (by_path, usb_serial, or name_contains)".into(),
+                "audio_in/audio_out must be auto or have a stable selector (by_path, usb_serial, or name_contains)"
+                    .into(),
             );
+        }
+        for (name, s) in [("audio_in", &r.audio_in), ("audio_out", &r.audio_out)] {
+            if s.auto && s.names_a_card() {
+                bad(format!("{p}.{name}"), "auto cannot be combined with by_path, usb_serial or name_contains".into());
+            }
         }
         if !(1..=600).contains(&r.max_tx_secs) {
             bad(format!("{p}.max_tx_secs"), "must be 1..=600 seconds".into());
@@ -253,10 +311,10 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
     // One soundcard feeding two radios would put one radio's audio on the other.
     for (i, r) in cfg.radios.iter().enumerate() {
         for o in &cfg.radios[..i] {
-            if !r.audio_in.is_empty() && r.audio_in == o.audio_in {
+            if r.audio_in.collides(&o.audio_in) {
                 bad(format!("radios[{i}].audio_in"), format!("same selector as radio {}", o.id));
             }
-            if !r.audio_out.is_empty() && r.audio_out == o.audio_out {
+            if r.audio_out.collides(&o.audio_out) {
                 bad(format!("radios[{i}].audio_out"), format!("same selector as radio {}", o.id));
             }
         }
@@ -445,10 +503,36 @@ mod tests {
     }
 
     #[test]
+    fn two_radios_may_share_a_card_only_as_left_and_right() {
+        let share = |a: Option<Channel>, b: Option<Channel>| {
+            issues(|c| {
+                c.radios[0].audio_in =
+                    AudioSelector { name_contains: Some("Card".into()), channel: a, ..Default::default() };
+                c.radios[1].audio_in =
+                    AudioSelector { name_contains: Some("Card".into()), channel: b, ..Default::default() };
+            })
+        };
+        assert!(share(Some(Channel::Left), Some(Channel::Right)).is_empty());
+        assert!(has(&share(Some(Channel::Left), Some(Channel::Left)), "radios[1].audio_in"));
+        assert!(has(&share(None, Some(Channel::Left)), "radios[1].audio_in"));
+    }
+
+    #[test]
+    fn auto_stands_alone() {
+        let auto = || AudioSelector { auto: true, ..Default::default() };
+        assert!(issues(|c| c.radios[0].audio_in = auto()).is_empty());
+        assert!(has(
+            &issues(|c| c.radios[0].audio_in = AudioSelector { name_contains: Some("x".into()), ..auto() }),
+            "radios[0].audio_in"
+        ));
+    }
+
+    #[test]
     fn two_radios_may_not_share_one_soundcard_selector() {
-        let v = issues(|c| c.radios[1].audio_in = c.radios[0].audio_in.clone());
+        let card = || AudioSelector { usb_serial: Some("A1".into()), ..Default::default() };
+        let v = issues(|c| (c.radios[0].audio_in, c.radios[1].audio_in) = (card(), card()));
         assert!(has(&v, "radios[1].audio_in"));
-        let v = issues(|c| c.radios[1].audio_out = c.radios[0].audio_out.clone());
+        let v = issues(|c| (c.radios[0].audio_out, c.radios[1].audio_out) = (card(), card()));
         assert!(has(&v, "radios[1].audio_out"));
     }
 

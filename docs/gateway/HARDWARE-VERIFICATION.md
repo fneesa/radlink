@@ -50,6 +50,7 @@ Per SCOM FC10 PRO radio (and DSR as an evaluation target). Nothing is filled in 
 
 - CPAL/ALSA reports one physical card as many "devices" (`alsa:front:CARD=Intel`, `surround40:`, `surround51:`, etc.), plus `alsa:default`, `alsa:pipewire`, `alsa:null`.
 - As a result, the `name_contains`/`by_path` selectors on a real USB soundcard will almost certainly return `ambiguous` (several PCMs for the same card). Not handled yet: a rule for choosing one PCM per card (e.g. only `hw:`/`plughw:`) is needed after testing with a real USB soundcard. Until then an `ambiguous` result is refused, not picked at random.
+- **Since then:** one endpoint per card is chosen, and on Linux place and serial number are read from `/sys/class/sound`; see [Installing](INSTALL.md#sound-cards). Still not tested with a real card.
 - `usb_serial` and `by_path` only match the ID/address reported by CPAL; it is not proven that they carry the USB serial.
 
 ## 6. Endpoint selection rule (2026-12-22, still unverified on real hardware)

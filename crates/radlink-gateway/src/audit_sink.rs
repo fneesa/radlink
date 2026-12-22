@@ -159,7 +159,7 @@ impl AuditSink for JsonlFileSink {
             let body = json!({
                 "seq": r.id, "ts": r.ts, "radio": r.radio, "kind": r.kind, "operator": r.operator,
                 "correlation_id": r.correlation, "event": r.event, "gateway": self.meta.gateway,
-                "boot": self.meta.boot, "version": env!("CARGO_PKG_VERSION"), "prev": prev,
+                "boot": self.meta.boot, "version": crate::VERSION, "prev": prev,
             });
             let (line, hash) = seal(&body.to_string());
             buf.push_str(&line);
@@ -193,8 +193,8 @@ pub struct Report {
     pub torn: usize,
 }
 
-/// Checks the hash chain over all rotated files and the current one, oldest first.
-pub fn verify(path: &Path) -> Result<Report, String> {
+/// The rotated files and the current one, oldest first.
+fn files(path: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().and_then(|n| n.to_str()).ok_or("bad audit file name")?;
     let mut numbers: Vec<u32> = fs::read_dir(dir)
@@ -204,7 +204,63 @@ pub fn verify(path: &Path) -> Result<Report, String> {
     numbers.sort_unstable_by(|a, b| b.cmp(a));
     let mut files: Vec<PathBuf> = numbers.into_iter().map(|n| rotated(path, n)).collect();
     files.push(path.to_path_buf());
+    Ok(files)
+}
 
+/// A stored record and its hash.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sealed {
+    pub line: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Tail {
+    pub records: Vec<Sealed>,
+    /// `after` was given but is not in the log any more, so records in between may be missing.
+    pub gap: bool,
+}
+
+/// The records after the one with the hash `after`, or all of them. Records from before the hash
+/// chain and torn lines are left out; a modified record is an error.
+pub fn read_after(path: &Path, after: Option<&str>) -> Result<Tail, String> {
+    if after.is_some() && last_hash(path).map_err(|e| e.to_string())?.as_deref() == after {
+        return Ok(Tail::default());
+    }
+    // Newest file first, so a gateway that is almost up to date reads only one.
+    let mut parts: Vec<Vec<Sealed>> = Vec::new();
+    let mut found = false;
+    for file in files(path)?.iter().rev() {
+        let text = match fs::read_to_string(file) {
+            // Renamed by a rotation just now; the next call sees it again.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("the audit log was just rotated".into()),
+            r => r.map_err(|e| format!("{}: {e}", file.display()))?,
+        };
+        let mut part = Vec::new();
+        // The writer may be in the middle of the last line.
+        for line in text.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n')) {
+            let Some((body, hash)) = unseal(line) else { continue };
+            if sha256_hex(body.as_bytes()) != hash {
+                return Err(format!("{}: a record was modified", file.display()));
+            }
+            if after == Some(hash) {
+                found = true;
+                part.clear();
+            } else {
+                part.push(Sealed { line: line.to_string(), hash: hash.to_string() });
+            }
+        }
+        parts.push(part);
+        if found {
+            break;
+        }
+    }
+    Ok(Tail { records: parts.into_iter().rev().flatten().collect(), gap: after.is_some() && !found })
+}
+
+/// Checks the hash chain over all rotated files and the current one, oldest first.
+pub fn verify(path: &Path) -> Result<Report, String> {
+    let files = files(path)?;
     let mut report = Report::default();
     let mut prev: Option<String> = None;
     for file in files {
@@ -458,5 +514,35 @@ pub mod tests {
         std::thread::sleep(Duration::from_millis(400));
         s.write(&[with_id(1, "one"), with_id(2, "two")]).unwrap();
         assert_eq!(*mem.rows.lock().unwrap(), ["one", "two"]);
+    }
+
+    #[test]
+    fn reading_after_a_record_crosses_rotated_files_and_reports_a_gap() {
+        let d = tmp("after");
+        let p = d.0.join("a.jsonl");
+        let mut s = JsonlFileSink::open(&p, meta(), Rotation { max_bytes: 700, keep: 2 }).unwrap();
+        let write = |s: &mut JsonlFileSink, from: u32, to: u32| {
+            for i in from..to {
+                s.write(&[rec(&format!("e{i}"))]).unwrap();
+            }
+        };
+        write(&mut s, 0, 4);
+        assert!(rotated(&p, 1).exists(), "the test needs a rotation");
+        let all = read_after(&p, None).unwrap();
+        assert_eq!((all.records.len(), all.gap), (4, false));
+        let cursor = all.records[0].hash.clone();
+        let rest = read_after(&p, Some(&cursor)).unwrap();
+        assert_eq!((rest.records, rest.gap), (all.records[1..].to_vec(), false));
+        assert_eq!(read_after(&p, Some(&all.records[3].hash)).unwrap(), Tail::default());
+        // Half a line, as if the writer were busy.
+        fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(b"{\"seq\":9").unwrap();
+        assert_eq!(read_after(&p, Some(&cursor)).unwrap().records.len(), 3);
+        drop(s);
+        let mut s = JsonlFileSink::open(&p, meta(), Rotation { max_bytes: 700, keep: 2 }).unwrap();
+        write(&mut s, 4, 20);
+        assert!(read_after(&p, Some(&cursor)).unwrap().gap, "rotated away before it was read");
+        let text = fs::read_to_string(&p).unwrap().replace("e19", "eXX");
+        fs::write(&p, text).unwrap();
+        assert!(read_after(&p, None).unwrap_err().contains("modified"));
     }
 }

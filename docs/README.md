@@ -21,6 +21,7 @@ Status: stage 1 (logic + mocks + a simulated server). No hardware integration.
 |---|---|
 | [DECISIONS](gateway/DECISIONS.md) | Locked decisions, cross-OS impact, status |
 | [SECURITY](gateway/SECURITY.md) | Threat model, credentials, network deployment, audit log |
+| [INSTALL](gateway/INSTALL.md) | Windows, Linux, Proxmox VM or container; choosing sound cards |
 | [OPERATIONS](gateway/OPERATIONS.md) | Install as a service on Linux and Windows, update, backup, recovery |
 | [AUDIT-2026-12-22](gateway/AUDIT-2026-12-22.md) | Technical audit follow-up: what was confirmed, fixed and left open |
 | [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Stage 0 audit: facts, assumptions, blockers |
