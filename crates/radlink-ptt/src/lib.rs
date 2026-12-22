@@ -312,11 +312,14 @@ impl<L: PttLine> Fleet<L> {
         let mut events = Vec::new();
         if let Some(r) = self.radios.iter_mut().find(|r| r.id == id) {
             let was_tx = r.is_tx();
+            let was_absent = r.state == PttState::Disconnected && !r.release_unconfirmed;
             match r.release_ptt() {
                 Ok(()) if was_tx || reason == ReleaseReason::Emergency || reason == ReleaseReason::Shutdown => {
                     events.push(AuditEvent::Released(reason))
                 }
                 Ok(()) => {}
+                // Still absent, and it was not keyed: nothing that somebody has to check.
+                Err(_) if was_absent && r.state == PttState::Disconnected => {}
                 Err(f) => events.push(f),
             }
         }
@@ -664,6 +667,33 @@ mod tests {
             PttController::new(UHF, b, Duration::from_secs(10)),
         ]);
         f.request_tx(UHF, Instant::now(), &auth()).unwrap();
+    }
+
+    #[test]
+    fn releasing_an_absent_line_that_was_not_keyed_is_no_fault() {
+        let a = MockPtt::default();
+        a.fail_with(Some(PttError::Disconnected));
+        let mut f = Fleet::new(vec![PttController::new(VHF, a.clone(), Duration::from_secs(10))]);
+        let t = Instant::now();
+        f.release(VHF, t, ReleaseReason::Requested);
+        f.shutdown(t);
+        assert!(f.audit().is_empty(), "{:?}", f.audit());
+        // Whether it answers at all is news.
+        a.fail_with(Some(PttError::Io("hangs".into())));
+        f.shutdown(t);
+        assert!(matches!(f.audit().last().unwrap().event, AuditEvent::Fault(_)));
+    }
+
+    #[test]
+    fn losing_the_line_while_transmitting_stays_a_fault_until_it_is_back() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Disconnected));
+        f.release(VHF, t, ReleaseReason::Requested);
+        f.shutdown(t);
+        let faults = f.audit().iter().filter(|e| matches!(e.event, AuditEvent::Fault(_))).count();
+        assert_eq!(faults, 2, "it may still be transmitting at the end, too");
     }
 
     #[test]
