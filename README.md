@@ -143,4 +143,8 @@ Compatibility labels used across the project: `SUPPORTED` · `PARTIAL` · `EXPER
 
 ## 🤝 Contributing
 
-The repository and application are **English only** (code, UI, docs, commit messages). Before opening a change run `cargo fmt --all --check`, `cargo clippy --workspace --exclude radlink-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude radlink-desktop` and `cargo deny --exclude radlink-desktop check`; CI enforces all four. License: not decided yet.
+The repository and application are **English only** (code, UI, docs, commit messages). Before opening a change run `cargo fmt --all --check`, `cargo clippy --workspace --exclude radlink-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude radlink-desktop` and `cargo deny --exclude radlink-desktop check`; CI enforces all four. 
+
+## 📄 License
+
+[Apache-2.0](LICENSE). Contributions are accepted under the same license.

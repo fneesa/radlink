@@ -57,6 +57,8 @@ jobs:
           path: |
             target/release/radlink-gateway
             target/release/radlink-web
+            LICENSE
+            NOTICE
 
   build:
     runs-on: windows-latest
@@ -74,9 +76,9 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp target/release/radlink-desktop.exe target/release/radlink-web.exe target/release/radlink-gateway.exe dist/
+          cp target/release/radlink-desktop.exe target/release/radlink-web.exe target/release/radlink-gateway.exe LICENSE NOTICE dist/
           echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > dist/BUILD-INFO.txt
-          cd dist && sha256sum *.exe BUILD-INFO.txt > SHA256SUMS.txt
+          cd dist && sha256sum *.exe LICENSE NOTICE BUILD-INFO.txt > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: radlink-windows

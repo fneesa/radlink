@@ -16,6 +16,7 @@
 | D-10 | Port/cable ambiguity is shown as a candidate list, not picked at random. | Avoids silent errors. | Accepted |
 | D-11 | Arrival events use SetupAPI polling (500 ms) with an 800 ms stability window, instead of `WM_DEVICECHANGE`. | Simpler to test; time injected into the debouncer. Provisional. | Accepted (provisional) |
 | D-12 | One workspace, two product lines (Programming and Gateway); the repo and application use English. | Owner's decision (see `docs/gateway/DECISIONS.md`, G-01..G-05). | Accepted |
+| D-13 | The project is licensed under Apache-2.0. | Owner's decision, 2026-12-22: permissive, with an explicit patent grant. | Accepted |
 
 ## 2. Decisions still to be taken (open)
 
@@ -24,7 +25,7 @@
 | Q-01 | ~~Final UI framework~~ | Decided: GPUI (D-07) | — |
 | Q-02 | USB enumeration library | `serialport` + PnP only / add `nusb` (currently SetupAPI via the `windows` crate) | Stage 1 |
 | Q-03 | Arrival event method | WM_DEVICECHANGE / polling + debounce (currently polling, D-11) | Stage 1 |
-| Q-04 | Application licence | Not yet decided (needs the product owner; Apache-2.0 is proposed for the gateway) | Distribution |
+| Q-04 | ~~Application licence~~ | Decided: Apache-2.0 (D-13) | — |
 | Q-05 | Log policy: serials masked by default or optional | Masked by default / full by default (currently masked) | Diagnostics |
 | Q-06 | Confidence threshold for "cable identified" | To be set from test data | Stage 1 |
 

@@ -11,10 +11,11 @@ Status: stage 1 in progress (logic + mocks + simulated server). No hardware inte
 | G-03 | Both lines must have **Windows and Linux** versions. | Owner |
 | G-04 | Product flow: a radio is configured in Programming, then pointed at the Gateway. | Owner |
 | G-05 | The repo and the application use **English** (code, comments, UI text, docs). | Owner |
+| G-06 | The project is licensed under **Apache-2.0** (2026-12-22). | Owner |
 
 ## Decisions from the Gateway master prompt (baseline)
 
-Rust; Tokio; Axum; CPAL audio (ALSA on Linux); PostgreSQL for configuration/profiles/audit; a light web UI separated from the core; no Kubernetes/Redis/Kafka; no SIP/VoIP/WebRTC; pilot of two SCOM FC10 PRO radios (VHF + UHF) with separate USB soundcards and independent PTT; antenna Mode A (dual, default) and Mode B (single, optional, no simultaneous-TX claim); conservative TX arbitration/interlock; PTT off at start and released on shutdown/error; AutoTone Sync Mode A is analog only; DMR is roadmap only (stage 5); compatibility statuses SUPPORTED/PARTIAL/EXPERIMENTAL/UNVERIFIED/UNSUPPORTED; Apache-2.0 proposed (not yet confirmed).
+Rust; Tokio; Axum; CPAL audio (ALSA on Linux); PostgreSQL for configuration/profiles/audit; a light web UI separated from the core; no Kubernetes/Redis/Kafka; no SIP/VoIP/WebRTC; pilot of two SCOM FC10 PRO radios (VHF + UHF) with separate USB soundcards and independent PTT; antenna Mode A (dual, default) and Mode B (single, optional, no simultaneous-TX claim); conservative TX arbitration/interlock; PTT off at start and released on shutdown/error; AutoTone Sync Mode A is analog only; DMR is roadmap only (stage 5); compatibility statuses SUPPORTED/PARTIAL/EXPERIMENTAL/UNVERIFIED/UNSUPPORTED; Apache-2.0 (confirmed, G-06).
 
 ## Impact of G-03 on the baseline (recorded, not yet discussed)
 
@@ -37,7 +38,6 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequenc
 ## Open questions
 
 - DB backend on Windows (G-03 point 4).
-- Apache-2.0 licence: confirm before publishing.
 - Whether the FC10 PRO has a programming protocol (decides whether Programming can set tones, or only give manual instructions).
 
 ## Stage 1 status (2026-12-07)
