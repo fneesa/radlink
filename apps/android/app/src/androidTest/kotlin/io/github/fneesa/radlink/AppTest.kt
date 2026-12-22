@@ -570,6 +570,19 @@ class AppTest {
     }
 
     @Test
+    fun a_start_right_after_the_end_is_not_lost() {
+        // As after joining again while connected: the old service ends only after this.
+        ready("Post 3")
+        val old = RadioService.current
+        onMain {
+            context.stopService(Intent(context, RadioService::class.java))
+            RadioService.start(context)
+        }
+        waitFor("new service") { RadioService.current != null && RadioService.current !== old }
+        waitFor("connection", 25) { state() == State.Idle }
+    }
+
+    @Test
     fun a_removed_device_has_to_join_again() {
         val id = ready("Post 3")
         api("DELETE", "/api/devices/$id")
