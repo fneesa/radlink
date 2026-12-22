@@ -1,6 +1,6 @@
 # RADLINK Documentation
 
-One repo, one workspace, two product lines (decisions G-01..G-05). Flow: a radio is configured in **Programming**, then pointed at the **Gateway**.
+One repo, three product lines (decisions G-01..G-08). Flow: a radio is configured in **Programming**, then pointed at the **Gateway**. **Voice** connects PoC handhelds and phones; the gateway will join its groups.
 
 ## Programming (configure radios; Windows desktop + web on Linux/Windows)
 Status: stage 1 is built and tested only with mocks and build checks; it has not been run with a real cable or radio.
@@ -26,5 +26,15 @@ Status: stage 1 (logic + mocks + a simulated server). No hardware integration.
 | [CENTRAL](gateway/CENTRAL.md) | Several gateways on one page, configuration proposals, messages about problems |
 | [AUDIT-2026-12-22](gateway/AUDIT-2026-12-22.md) | Technical audit follow-up: what was confirmed, fixed and left open |
 | [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Stage 0 audit: facts, assumptions, blockers |
+
+## Voice (app for Android PoC handhelds and phones; server on Linux)
+Status: tested with emulators and a real LiveKit. No real handheld yet, and no connection to the gateway yet.
+
+| Document | Contents |
+|---|---|
+| [INSTALL](voice/INSTALL.md) | Server, adding devices, running it, finding problems |
+| [DEVICES](voice/DEVICES.md) | What can run the app, the PTT button, checklist and tested models |
+| [PRIVACY](voice/PRIVACY.md) | What is stored, where and how long |
+| [Design](superpowers/specs/2026-12-22-radlink-client-design.md) | Why it is built this way, and the next parts |
 
 Shared principles: passive detection/probing, honest status, compatibility only from test evidence, no automatic TX.

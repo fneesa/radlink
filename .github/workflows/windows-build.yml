@@ -74,7 +74,7 @@ jobs:
       - run: for i in 1 2; do psql "$RADLINK_TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f packaging/postgres/schema.sql; done
       # Includes the validation of configs/gateway.example.toml.
       - run: cargo test --locked --workspace --exclude radlink-desktop
-      - run: cargo build --locked --release -p radlink-gateway -p radlink-web
+      - run: cargo build --locked --release -p radlink-gateway -p radlink-web -p radlink-voice
       # A tar archive keeps the executable bits, which artifact zips lose.
       - name: Package
         run: |
@@ -88,7 +88,14 @@ jobs:
           tar -C dist -czf "dist/$d.tar.gz" "$d"
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | "dist/$d/radlink-gateway" --hash-token
           rm -r "dist/$d"
-          cd dist && sha256sum "$d.tar.gz" > "$d.tar.gz.sha256"
+          v=radlink-voice-linux-x86_64
+          cp -r packaging/voice "dist/$v"
+          cp target/release/radlink-voice configs/voice.example.toml docs/voice/*.md LICENSE NOTICE "dist/$v/"
+          echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > "dist/$v/BUILD-INFO.txt"
+          tar -C dist -czf "dist/$v.tar.gz" "$v"
+          (cd "dist/$v" && ./setup.sh voice.example.org > /dev/null && ./radlink-voice --check config/voice.toml)
+          rm -r "dist/$v"
+          cd dist && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: radlink-linux
@@ -140,11 +147,60 @@ jobs:
           name: radlink-windows
           path: dist/*
 
+  # The Android app, tested on an emulator against the voice server and LiveKit of this repository.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Also checks that the Gradle wrapper is a published one.
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests, lint, packages
+        working-directory: apps/android
+        run: ./gradlew -PappVersion="$RADLINK_VERSION" testDebugUnitTest lintRelease assembleRelease assembleDebug assembleDebugAndroidTest
+      - name: Start LiveKit and the voice server
+        run: apps/android/test-server.sh "$RUNNER_TEMP/voice"
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          working-directory: apps/android
+          # The size of a small handheld.
+          script: |
+            adb shell wm size 480x640 && adb shell wm density 240
+            ./gradlew connectedDebugAndroidTest
+      - if: failure()
+        run: cat "$RUNNER_TEMP/voice/log"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: apps/android/app/build/reports
+      # Signed only in the release job, where the key is.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radlink-android-unsigned
+          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+
   # Every change on main, once all gates above have passed. Installed copies update from here, so
   # `gh variable set AUTO_RELEASE --body off` is the switch to stop shipping.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_RELEASE == 'on'
-    needs: [lint, dependencies, linux-test, build]
+    needs: [lint, dependencies, linux-test, build, android]
     runs-on: ubuntu-latest
     # Holds the signing key and is open to main only.
     environment: release
@@ -171,7 +227,7 @@ jobs:
       - name: SBOM (CycloneDX) per released binary
         run: |
           cargo cyclonedx --format json --target x86_64-pc-windows-msvc
-          for c in desktop web gateway; do
+          for c in desktop web gateway voice; do
             cp "$(find crates/radlink-$c -name '*.cdx.json' | head -1)" "dist/radlink-$c.cdx.json"
           done
       - run: cargo build --locked --release -p radlink-updater
@@ -181,11 +237,31 @@ jobs:
         run: |
           target/release/radlink-updater --manifest dist/radlink-setup-x64.exe "$RADLINK_VERSION" > dist/update.txt
           target/release/radlink-updater --check-manifest dist/update.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: radlink-android-unsigned
+          path: android
+      # Without a key the release has no app. See packaging/android/new-app-key.sh.
+      - name: Sign the Android app
+        env:
+          KEY: ${{ secrets.RADLINK_APP_KEY }}
+          KEY_PASSWORD: ${{ secrets.RADLINK_APP_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::warning::No key for the Android app, so this release has no app."; exit 0; fi
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          umask 077 && printf '%s' "$KEY" | base64 -d > "$RUNNER_TEMP/app.p12" && umask 022
+          "$tools/zipalign" -P 16 4 android/app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/app.p12" --ks-pass env:KEY_PASSWORD \
+            --out "dist/radlink-android-$RADLINK_VERSION.apk" aligned.apk
+          rm "$RUNNER_TEMP/app.p12"
+          rm -f dist/*.idsig
+          "$tools/apksigner" verify --print-certs "dist/radlink-android-$RADLINK_VERSION.apk"
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: |
             dist/*.exe
             dist/*.tar.gz
+            dist/*.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.RADLINK_VERSION }}

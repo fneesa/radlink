@@ -19,17 +19,17 @@
 
 ## 📡 Overview
 
-RADLINK is one Rust workspace with two products for VHF/UHF radio operators:
+RADLINK has three products for VHF/UHF radio operators:
 
-| | 🔌 Programming | 🎙️ Gateway |
-|---|---|---|
-| **Purpose** | Detect USB programming cables passively and report honestly what is known; later, configure handheld radios | Bridge audio and PTT between radios, for example VHF ↔ UHF at a base station |
-| **Interface** | Windows desktop app (GPUI) and web UI | Web dashboard and REST API |
-| **Platforms** | Windows · Linux (web) | Linux · Windows |
+| | 🔌 Programming | 🎙️ Gateway | 📱 Voice |
+|---|---|---|---|
+| **Purpose** | Detect USB programming cables passively and report honestly what is known; later, configure handheld radios | Bridge audio and PTT between radios, for example VHF ↔ UHF at a base station | Push-to-talk groups for Android PoC handhelds and phones, over the internet |
+| **Interface** | Windows desktop app (GPUI) and web UI | Web dashboard and REST API | Android app and admin page |
+| **Platforms** | Windows · Linux (web) | Linux · Windows | Android 5+ · server on Linux |
 
 They share one flow: **configure a radio in Programming → export a radio profile → load it into the Gateway.** Profile export from Programming is not built yet; the Gateway can already check and merge a profile.
 
-RADLINK is not a PBX, SIP or VoIP product.
+The gateway does not join voice groups yet; that is the next step. RADLINK is not a PBX or SIP product.
 
 <div align="center">
 
@@ -49,6 +49,13 @@ RADLINK is not a PBX, SIP or VoIP product.
 - **Health per subsystem**: PTT, audio, audit and watchdog are reported separately
 - **Audit log** that is rotated, hash-chained and verifiable, with a redacted export and an incident list
 - **Access control** with named credentials that can be revoked without a restart
+
+**Voice**
+
+- **One speaks, the others listen.** The server decides who may speak, and a transmission ends after a time limit or a lost connection
+- **PTT button of the handheld**, learned by pressing it, also with the screen off where the device allows it
+- **Joining with a QR code** that works once; a lost device is removed at once
+- **Your own server.** No voice is stored, and the microphone is off unless you speak
 
 **Programming**
 
@@ -193,6 +200,8 @@ Audio capture and the PTT watchdog run apart from HTTP requests, so a slow reque
 | `radlink-config` · `radlink-profile` | Gateway configuration · radio profile |
 | `radlink-audio` | Devices, capture and playback streams, level analysis |
 | `radlink-gateway` | Server, access control, dashboard, audit log |
+| `radlink-service` | Login and audit log for the gateway and the voice server |
+| `radlink-voice` | Voice server: devices, groups, who may speak, admin page |
 | `radlink-updater` | Signs releases and installs them on Windows |
 
 </details>
@@ -228,6 +237,8 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Automatic updates on Windows | 🧪 Signed releases, with a way back if one fails · tested in CI |
 | Linux service package | 🧪 Installed in a Debian 13 VM · not on a real machine yet |
 | Proxmox container script | 🧪 Dry run only · not on a real Proxmox host yet |
+| Voice server and Android app | 🧪 Emulators with Android 9 and 15, real LiveKit · no real handheld, no mobile network |
+| Radios in voice groups | ⏳ Planned, first with a simulated radio |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
 ## 🗺️ Roadmap
@@ -241,18 +252,20 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [ ] First real radio protocol
 - [x] Windows installer and service, with automatic updates
 - [x] Central audit archive in PostgreSQL for one or more gateways
+- [x] Voice server and app for Android PoC handhelds and phones
+- [ ] Radios on a gateway as members of a voice group
 - [x] Several gateways on one page, with alerts and configuration proposals
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.
 
 ## 📚 Documentation
 
-| Gateway | Programming |
-|---|---|
-| [Operations](docs/gateway/OPERATIONS.md) | [Product summary](docs/programming/00-prd-summary.md) |
-| [Security](docs/gateway/SECURITY.md) | [Architecture and detection](docs/programming/01-architecture-and-detection-flow.md) |
-| [Decisions](docs/gateway/DECISIONS.md) | [Test plan](docs/programming/04-test-plan.md) |
-| [Technical audit](docs/gateway/AUDIT-2026-12-22.md) | [Risks and decisions](docs/programming/05-risks-and-decisions.md) |
+| Gateway | Programming | Voice |
+|---|---|---|
+| [Operations](docs/gateway/OPERATIONS.md) | [Product summary](docs/programming/00-prd-summary.md) | [Installing the server](docs/voice/INSTALL.md) |
+| [Security](docs/gateway/SECURITY.md) | [Architecture and detection](docs/programming/01-architecture-and-detection-flow.md) | [Devices](docs/voice/DEVICES.md) |
+| [Decisions](docs/gateway/DECISIONS.md) | [Test plan](docs/programming/04-test-plan.md) | [Privacy](docs/voice/PRIVACY.md) |
+| [Technical audit](docs/gateway/AUDIT-2026-12-22.md) | [Risks and decisions](docs/programming/05-risks-and-decisions.md) | |
 
 ## 🤝 Contributing
 

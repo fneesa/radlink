@@ -1,0 +1,15 @@
+{
+	http_port {$RADLINK_HTTP_PORT}
+	admin off
+}
+
+{$RADLINK_SITE} {
+	# Only the entrance for apps. The administration interface of LiveKit stays on this machine.
+	handle /rtc* {
+		reverse_proxy 127.0.0.1:7880
+	}
+	handle {
+		# Caddy replaces X-Forwarded-For from outside, so wrong join codes are counted correctly.
+		reverse_proxy 127.0.0.1:8300
+	}
+}

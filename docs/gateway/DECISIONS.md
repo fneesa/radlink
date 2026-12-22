@@ -12,6 +12,8 @@ Status: the software is in place, but there is no hardware integration: PTT is s
 | G-04 | Product flow: a radio is configured in Programming, then pointed at the Gateway. | Owner |
 | G-05 | The repo and the application use **English** (code, comments, UI text, docs). | Owner |
 | G-06 | The project is licensed under **Apache-2.0** (2026-12-22). | Owner |
+| G-07 | A third product line, **Voice**: an own app for Android PoC handhelds and phones, with a self-hosted LiveKit for the sound (2026-12-22). This replaces "no WebRTC" below for this line only; still no SIP and no PBX. | Owner |
+| G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Not built yet. | Owner |
 
 ## Decisions from the Gateway master prompt (baseline)
 

@@ -172,6 +172,13 @@ Radio sites and phones need no open port.
 
 ## What parts 2 and 3 will rely on
 
+**Required by the owner on 2026-12-22:** whoever builds a RADLINK gateway can talk with the PoC groups through it, with conventional handhelds only and without buying a PoC handheld.
+
+- **Set up once, then automatic.** An administrator makes a join code for the gateway, as for a phone. The gateway uses it once, and each radio is assigned to a group. From then on it connects by itself at every start.
+- **The radio is the member of the group**, for example "Radio VHF, post 1". An analog handheld does not say who is speaking, so its users share that name.
+- **Gateways anywhere can share a group** if they use the same voice server.
+- The question whether a radio may transmit what a group says is asked at the gateway during this setup, because of the rule below.
+
 - A gateway enrols like a device, connects outwards only, and is a member of a group.
 - **Transmitting for a group is off by default.** Only `[voice]` in the local `gateway.toml` can switch it on, and a central proposal cannot change that section.
 - Voice from a group passes the same checks as a local TX request: interlock, TX limit, audit, audio present. PTT is released when the floor ends, when the holder's audio stops, or when the connection is silent for 500 ms.

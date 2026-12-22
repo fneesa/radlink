@@ -31,6 +31,20 @@ chmod 600 configs/tokens
 
 Set `[auth] tokens_file = "configs/tokens"`. The file is re-read every 2 seconds: change a hash to rotate, delete a line to revoke. The environment tokens become optional, but if they are set they stay valid until a restart. If the file becomes invalid the previous credentials stay valid and the problem is audited, so **check that a revocation was accepted** (`token file reloaded` in the audit).
 
+## Voice server
+
+The voice server is a separate program for the open internet, so other rules apply than for the gateway. It cannot reach a gateway or a radio.
+
+| Threat | Handling |
+|---|---|
+| Guessing a join code | A code works once, for 15 minutes. Five wrong codes block the address for 15 minutes |
+| A device is lost or stolen | *Remove* ends its connection, its token and its voice access |
+| Someone speaks without permission | The server decides who may speak. The app plays only the device that it names; a changed app can hear its group, but is not played by the others |
+| A phone vanishes while speaking | The permission ends after 3 seconds unless the app renews it, and at the time limit in any case |
+| The connection is read on the way | HTTPS and encrypted voice; the app refuses anything else. LiveKit itself could hear the voice, so run it on your own machine |
+| LiveKit is reached directly | It listens on `127.0.0.1`; from outside only `/rtc` and the voice ports are open |
+| A false app or update | The app only shows that there is a new version. Android accepts it only with the same signing key |
+
 ## Audit log
 
 - One JSON object per line: sequence, UTC time, kind, radio, operator, request ID (`correlation_id`, also in the `x-request-id` response header), gateway ID, version, run ID, previous hash, hash.

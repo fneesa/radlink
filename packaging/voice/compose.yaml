@@ -1,0 +1,44 @@
+# Voice server for the RADLINK app: LiveKit carries the voice, radlink-voice decides who may speak,
+# Caddy does TLS. Run ./setup.sh first. See docs/voice/INSTALL.md.
+#
+# All three use the network of the host. Only Caddy and the voice ports of LiveKit can be reached
+# from outside; the rest listens on 127.0.0.1.
+name: radlink-voice
+
+services:
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    network_mode: host
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml", "--key-file", "/etc/livekit-keys"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+      - ./config/livekit-keys:/etc/livekit-keys:ro
+
+  voice:
+    build: .
+    image: radlink-voice:local
+    network_mode: host
+    restart: unless-stopped
+    user: "${RADLINK_USER:?run ./setup.sh first}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      # The folder, not the files: a changed token file is noticed while the server runs.
+      - ./config:/etc/radlink-voice:ro
+      - ./data:/var/lib/radlink-voice
+
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      RADLINK_SITE: ${RADLINK_SITE:?run ./setup.sh first}
+      RADLINK_HTTP_PORT: ${RADLINK_HTTP_PORT:-80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  caddy:
