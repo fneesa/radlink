@@ -22,6 +22,11 @@ remote_access = "disabled"       # "behind_tls_proxy" allows a non-local --addr;
 capture = false                  # true: open capture streams, show levels, and require them for TX
                                  # (also needed for AutoTone detection)
 
+# Copy the audit log to a central PostgreSQL (docs/gateway/OPERATIONS.md). Optional: without the
+# database the gateway keeps working and catches up later.
+# [archive]
+# url_file = "configs/database-url"   # postgres://gateway_01:<password>@db.example.org/radlink
+
 [[radios]]
 id = 1
 name = "Radio VHF"

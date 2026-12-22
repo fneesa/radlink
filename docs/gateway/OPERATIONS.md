@@ -63,6 +63,44 @@ To restore, run `install.sh` on the new machine, stop the service, unpack the ar
 | The service does not start | The log names the reason: configuration, tokens, or an audit file in use | Fix it; nothing transmits meanwhile |
 | The machine lost power during TX | The software could not release PTT | Check the radio by hand |
 
+## Central archive (PostgreSQL)
+
+Optional. Each gateway can copy its audit log to one PostgreSQL (14 or newer), so that several gateways can be searched in one place and a stolen or broken machine does not take the log with it. The local file stays the one that counts: without the database the gateway works as before and catches up later.
+
+1. As the database owner, load `schema.sql` (in the Linux archive and in the Windows program folder) and create one login per gateway:
+
+   ```bash
+   createdb radlink
+   psql -v ON_ERROR_STOP=1 -d radlink -f schema.sql
+   psql -d radlink -c 'CREATE ROLE gateway_01 LOGIN IN ROLE radlink_writer'
+   psql -d radlink -c '\password gateway_01'
+   ```
+
+2. Give every gateway its own `gateway_id`. Two gateways with the same one mix their records.
+3. Put the URL in a file that only the service can read, because it contains the password:
+
+   ```bash
+   sudo install -m 0640 -o root -g radlink /dev/null /etc/radlink/database-url
+   sudoedit /etc/radlink/database-url    # postgres://gateway_01:<password>@db.example.org/radlink
+   ```
+
+   On Windows use `C:\ProgramData\RADLINK\database-url`; the folder is already closed to other users.
+4. Add this to `gateway.toml` and restart the gateway:
+
+   ```toml
+   [archive]
+   url_file = "/etc/radlink/database-url"     # Windows: 'C:\ProgramData\RADLINK\database-url'
+   # ca_file = "/etc/radlink/db-ca.pem"       # if the server's certificate is from your own CA
+   ```
+
+The dashboard then shows "central archive". Any connection that leaves the machine uses TLS with a checked certificate; the URL cannot turn that off.
+
+- **Check the archive:** `SELECT * FROM radlink.audit_problems;` as the owner. It recomputes every hash and is empty if nothing was modified or is missing.
+- Gateway logins can add records but not change or delete them. Every login can read the records of the other gateways and could add records under another name; the hash chain is not a signature.
+- If the database is away for so long that the local log rotates out (about 110 MB), those records are lost to the archive. The dashboard and `audit_problems` say so.
+- `radlink.config_history` holds each configuration a gateway has run with, without tokens or passwords.
+- Nothing is ever deleted from the archive. Back it up with `pg_dump`.
+
 ## Windows
 
 Needs 64-bit Windows 10 or later. Run `radlink-setup-x64.exe` and choose Programming, Gateway or both. The installer is **not code-signed**, so SmartScreen warns about an unknown publisher: compare the file with `SHA256SUMS.txt` first. `/VERYSILENT /SUPPRESSMSGBOXES` installs without questions; exit code 10 means the files are installed but the service could not be set up.

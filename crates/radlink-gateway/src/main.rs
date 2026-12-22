@@ -42,6 +42,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod archive;
 mod audit_sink;
 mod auth;
 #[cfg(windows)]
@@ -533,6 +534,7 @@ struct AppState {
     /// Newest received audio per radio and when it was taken. Its own lock, so that copying audio
     /// never delays PTT.
     heard: Arc<Mutex<HashMap<u8, (Instant, RecentAudio)>>>,
+    archive: archive::Shared,
 }
 
 struct ApiError(StatusCode, String);
@@ -692,6 +694,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         "bridge_mode": app.config.bridge_mode,
         "interlock": app.config.interlock,
         "capture_enabled": core.capture,
+        "archive": app.config.archive.as_ref().map(|_| lock(&app.archive).json(now)),
         "radios": radios,
         "audit_persisted": core.sink.is_some() && core.audit_ok,
         "audio_events": audio_events,
@@ -1241,6 +1244,7 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
         auth: Arc::new(auth),
         config: Arc::new(cfg),
         heard: Default::default(),
+        archive: Default::default(),
     })
 }
 
@@ -1474,6 +1478,22 @@ async fn serve(
         std::thread::Builder::new().name("audio-capture".into()).spawn(move || run_capture(a))?;
     }
 
+    // Independent of everything above: without the database the gateway works as before.
+    if let Some(config) = &app.config.archive {
+        let task = archive::Archive {
+            config: config.clone(),
+            gateway: app.config.gateway_id.clone(),
+            toml: toml::to_string(&*app.config)?,
+            audit: audit_path,
+            status: app.archive.clone(),
+        };
+        let c = core.clone();
+        tokio::spawn(task.run(move |text| {
+            eprintln!("{text}");
+            lock(&c).note(Instant::now(), Kind::System, None, None, text);
+        }));
+    }
+
     if app.config.auth.tokens_file.is_some() {
         let a = app.clone();
         tokio::spawn(async move {
@@ -1536,6 +1556,7 @@ mod tests {
             auth: Arc::new(Auth::new([(Role::Admin, ADMIN), (Role::Operator, OPER)])),
             config: Arc::new(cfg),
             heard: Default::default(),
+            archive: Default::default(),
         }
     }
 

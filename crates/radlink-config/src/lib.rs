@@ -175,6 +175,17 @@ pub struct AudioConfig {
     pub capture: bool,
 }
 
+/// Copies the audit log to a central PostgreSQL. The gateway works without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveConfig {
+    /// File with the connection URL. It holds a password, so it is not part of this file.
+    pub url_file: String,
+    /// PEM file with the CA of the database server; without it the system's CAs are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
@@ -189,6 +200,8 @@ pub struct GatewayConfig {
     pub network: NetworkConfig,
     #[serde(default)]
     pub audio: AudioConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveConfig>,
     #[serde(default)]
     pub radios: Vec<RadioConfig>,
     #[serde(default)]
