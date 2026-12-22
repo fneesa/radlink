@@ -14,13 +14,11 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 
-use crate::analysis::{analyze, LevelReading, RingBuffer, SilenceDetector};
+use crate::analysis::{analyze, LevelReading, SilenceDetector};
 use crate::devices::AudioError;
 
 /// No samples for this long means the stream is dead, whatever the driver says.
 pub const STALL: Duration = Duration::from_secs(2);
-/// Longest audio the playback queue holds; also its worst-case added latency.
-pub const MAX_QUEUE_MS: u32 = 500;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const SILENCE_DBFS: f32 = -60.0;
 const SILENCE_HOLD_MS: u32 = 2000;
@@ -44,6 +42,8 @@ pub type CaptureFn = Box<dyn FnMut(&[f32], StreamFormat, Option<Duration>) + Sen
 pub type PlaybackFn = Box<dyn FnMut(&mut [f32], StreamFormat, Option<Duration>) + Send>;
 /// Mono samples and their rate. Called where the samples arrive, so it must not wait.
 pub type ListenFn = Box<dyn FnMut(&[f32], u32) + Send>;
+/// Fills a mono block at the given rate. Called when the sound card needs it, so it must not wait.
+pub type PlayFn = Box<dyn FnMut(&mut [f32], u32) + Send>;
 pub type EventFn = Box<dyn FnMut(StreamEvent) + Send>;
 
 /// An open, running stream. Dropping the handle closes it.
@@ -78,7 +78,7 @@ pub struct StreamMetrics {
     pub frames: u64,
     pub overruns: u64,
     pub underruns: u64,
-    /// Capture: device latency. Playback: queued audio plus device latency.
+    /// Of the device.
     pub latency_ms: Option<f32>,
     pub reconnects: u64,
     pub last_error: Option<String>,
@@ -107,9 +107,6 @@ struct Live {
     silence: SilenceDetector,
     silent: bool,
     device_latency: Option<Duration>,
-    queue: Option<RingBuffer>,
-    /// Queued audio is being played; running dry now is an underrun.
-    playing: bool,
     fatal: Option<String>,
     recent: VecDeque<f32>,
     recent_rate: u32,
@@ -161,6 +158,7 @@ pub struct StreamSession {
     keep: Duration,
     /// Shared by the streams that are opened one after the other.
     listener: Option<Arc<Mutex<ListenFn>>>,
+    source: Option<Arc<Mutex<PlayFn>>>,
     device: Option<String>,
     state: StreamState,
     open: Option<Opened>,
@@ -186,6 +184,7 @@ impl StreamSession {
             kind,
             keep: Duration::ZERO,
             listener: None,
+            source: None,
             device: None,
             state: StreamState::Stopped,
             open: None,
@@ -207,6 +206,12 @@ impl StreamSession {
     /// Hands over all captured audio, mixed down to mono.
     pub fn listen(mut self, f: ListenFn) -> Self {
         self.listener = Some(Arc::new(Mutex::new(f)));
+        self
+    }
+
+    /// Plays this on every channel. Without it, a playback stream is silent.
+    pub fn play(mut self, f: PlayFn) -> Self {
+        self.source = Some(Arc::new(Mutex::new(f)));
         self
     }
 
@@ -302,8 +307,6 @@ impl StreamSession {
             silence: SilenceDetector::new(SILENCE_DBFS, SILENCE_HOLD_MS),
             silent: false,
             device_latency: None,
-            queue: None,
-            playing: false,
             fatal: None,
             recent: VecDeque::new(),
             recent_rate: 0,
@@ -312,7 +315,7 @@ impl StreamSession {
         // Samples are missing since the last kept block.
         let gap = Arc::new(AtomicBool::new(false));
         let keep = self.keep;
-        let (listener, mut mono) = (self.listener.clone(), Vec::new());
+        let (listener, source, mut mono) = (self.listener.clone(), self.source.clone(), Vec::new());
         let (l, c) = (live.clone(), counters.clone());
         let event: EventFn = {
             let (l, c, gap, kind) = (live.clone(), counters.clone(), gap.clone(), self.kind);
@@ -361,53 +364,24 @@ impl StreamSession {
                 device,
                 Box::new(move |out, format, latency| {
                     out.fill(0.0);
-                    match l.try_lock() {
-                        Ok(mut g) => {
-                            g.device_latency = latency;
-                            let g = &mut *g;
-                            if let Some(q) = &mut g.queue {
-                                g.playing |= !q.is_empty();
-                                if g.playing {
-                                    let before = q.underruns;
-                                    q.pop_into(out);
-                                    if q.underruns != before {
-                                        g.playing = false;
-                                        c.underruns.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                }
-                            }
-                            g.level = Some(analyze(out));
-                        }
-                        Err(_) => {
-                            c.underruns.fetch_add(1, Ordering::Relaxed);
+                    let channels = format.channels.max(1) as usize;
+                    if let Some(f) = &source {
+                        mono.resize(out.len() / channels, 0.0);
+                        lock(f)(&mut mono, format.sample_rate);
+                        for (frame, s) in out.chunks_exact_mut(channels).zip(&mono) {
+                            frame.fill(*s);
                         }
                     }
-                    c.frames.fetch_add((out.len() / format.channels.max(1) as usize) as u64, Ordering::Relaxed);
+                    if let Ok(mut g) = l.try_lock() {
+                        g.device_latency = latency;
+                        g.level = Some(analyze(out));
+                    }
+                    c.frames.fetch_add((out.len() / channels) as u64, Ordering::Relaxed);
                 }),
                 event,
             )?,
         };
-        if self.kind == Kind::Playback {
-            let f = opened.format;
-            let capacity = f.sample_rate as usize * f.channels as usize * MAX_QUEUE_MS as usize / 1000;
-            lock(&live).queue = Some(RingBuffer::new(capacity, f.sample_rate, f.channels));
-        }
         Ok(Opened { _handle: opened.handle, live, counters, last_frames: 0, last_progress: now })
-    }
-
-    /// Queues interleaved samples for playback and returns how many fit. The rest is dropped and
-    /// counted as one overrun. Always 0 for capture sessions or while no stream is open.
-    pub fn queue(&mut self, samples: &[f32]) -> usize {
-        let Some(o) = &self.open else { return 0 };
-        let mut g = lock(&o.live);
-        let Some(q) = &mut g.queue else { return 0 };
-        let before = q.overruns;
-        q.push(samples);
-        let dropped = (q.overruns - before) as usize;
-        if dropped > 0 {
-            o.counters.overruns.fetch_add(1, Ordering::Relaxed);
-        }
-        samples.len() - dropped
     }
 
     pub fn metrics(&self) -> StreamMetrics {
@@ -420,11 +394,7 @@ impl StreamSession {
             let g = lock(&o.live);
             level = g.level;
             silent = g.silent;
-            let device = g.device_latency.map(|d| d.as_secs_f32() * 1000.0);
-            latency_ms = match &g.queue {
-                Some(q) => Some(q.latency_ms() + device.unwrap_or(0.0)),
-                None => device,
-            };
+            latency_ms = g.device_latency.map(|d| d.as_secs_f32() * 1000.0);
         }
         StreamMetrics {
             state: self.state.clone(),
@@ -765,33 +735,39 @@ mod tests {
     }
 
     #[test]
-    fn playback_plays_queued_samples_then_silence_and_counts_one_underrun() {
+    fn playback_brings_the_source_to_every_channel_and_survives_a_reconnect() {
         let f = Fake::default();
-        let mut s = StreamSession::playback(Box::new(f.clone()));
-        let t = Instant::now();
-        assert_eq!(s.queue(&[0.5; 4]), 0, "nothing is queued while no stream is open");
+        let mut n = 0.0;
+        let source = move |out: &mut [f32], rate: u32| {
+            assert_eq!(rate, 48_000);
+            for o in out {
+                n += 0.125;
+                *o = n;
+            }
+        };
+        let mut s = StreamSession::playback(Box::new(f.clone())).play(Box::new(source));
         s.set_device(Some("a"));
+        let t = Instant::now();
         s.poll(t);
-        assert_eq!(f.play(4), [0.0; 4]);
-        assert_eq!(s.metrics().underruns, 0, "idle silence is not an underrun");
-        assert_eq!(s.queue(&[0.5; 6]), 6);
-        assert_eq!(f.play(4), [0.5; 4]);
-        assert_eq!(f.play(4), [0.5, 0.5, 0.0, 0.0]);
-        f.play(4);
-        assert_eq!(s.metrics().underruns, 1);
+        assert_eq!(f.play(2), [0.125, 0.25]);
         assert_eq!(s.poll(t), &StreamState::Active);
+        assert_eq!(s.metrics().frames, 2);
+        f.emit(StreamEvent::Fatal("gone".into()));
+        s.poll(t);
+        s.poll(t + secs(2));
+        let mut out = [9.0; 4];
+        let stereo = StreamFormat { sample_rate: 48_000, channels: 2 };
+        (f.0.lock().unwrap().playback.as_mut().unwrap())(&mut out, stereo, None);
+        assert_eq!(out, [0.375, 0.375, 0.5, 0.5]);
     }
 
     #[test]
-    fn playback_queue_is_bounded_and_reports_what_did_not_fit() {
+    fn playback_without_a_source_is_silent() {
         let f = Fake::default();
         let mut s = StreamSession::playback(Box::new(f.clone()));
         s.set_device(Some("a"));
         s.poll(Instant::now());
-        let cap = 48_000 / 1000 * MAX_QUEUE_MS as usize;
-        assert_eq!(s.queue(&vec![0.1; cap + 10]), cap);
-        assert_eq!(s.metrics().overruns, 1);
-        assert_eq!(s.metrics().latency_ms, Some(MAX_QUEUE_MS as f32));
+        assert_eq!(f.play(4), [0.0; 4]);
     }
 
     #[test]
