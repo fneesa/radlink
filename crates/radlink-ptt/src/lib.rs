@@ -1,8 +1,7 @@
 //! Gateway PTT control: per-radio state, watchdog, inter-radio interlock, fail-safe, audit.
 //!
-//! Logic and the `PttLine` interface only. The hardware implementation (GPIO/serial/HID) does not exist yet
-//! because the FC10 PRO PTT method is unverified (see docs/gateway/HARDWARE-VERIFICATION.md).
-//! All tests use `MockPtt` (synthetic, not hardware evidence).
+//! The only hardware is [`serial`]; no radio has been tested with it yet
+//! (see docs/gateway/HARDWARE-VERIFICATION.md). The tests are synthetic, not hardware evidence.
 //!
 //! Safety rules enforced here:
 //! - PTT is released when the controller is created (startup) and on `Drop`/`shutdown`;
@@ -12,6 +11,8 @@
 //!   `RfVerification` (written RF verification evidence).
 
 use std::time::{Duration, Instant};
+
+pub mod serial;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RadioId(pub u8);
@@ -34,6 +35,10 @@ pub trait PttLine: Send {
     fn set(&mut self, on: bool) -> Result<(), PttError>;
     /// Every implementation must state explicitly what it is; there is no default.
     fn backend(&self) -> Backend;
+    /// Why the last call failed, for people.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<T: PttLine + ?Sized> PttLine for Box<T> {
@@ -42,6 +47,9 @@ impl<T: PttLine + ?Sized> PttLine for Box<T> {
     }
     fn backend(&self) -> Backend {
         (**self).backend()
+    }
+    fn problem(&self) -> Option<String> {
+        (**self).problem()
     }
 }
 
@@ -254,6 +262,10 @@ impl<L: PttLine> Fleet<L> {
         self.radios.iter().find(|r| r.id == id).map(|r| r.line.backend())
     }
 
+    pub fn problem(&self, id: RadioId) -> Option<String> {
+        self.radios.iter().find(|r| r.id == id).and_then(|r| r.line.problem())
+    }
+
     /// Drops the oldest audit entries so at most `keep` remain. Returns how many were dropped.
     /// The caller must persist entries first if they matter.
     pub fn trim_audit(&mut self, keep: usize) -> usize {
@@ -300,11 +312,14 @@ impl<L: PttLine> Fleet<L> {
         let mut events = Vec::new();
         if let Some(r) = self.radios.iter_mut().find(|r| r.id == id) {
             let was_tx = r.is_tx();
+            let was_absent = r.state == PttState::Disconnected && !r.release_unconfirmed;
             match r.release_ptt() {
                 Ok(()) if was_tx || reason == ReleaseReason::Emergency || reason == ReleaseReason::Shutdown => {
                     events.push(AuditEvent::Released(reason))
                 }
                 Ok(()) => {}
+                // Still absent, and it was not keyed: nothing that somebody has to check.
+                Err(_) if was_absent && r.state == PttState::Disconnected => {}
                 Err(f) => events.push(f),
             }
         }
@@ -334,6 +349,31 @@ impl<L: PttLine> Fleet<L> {
         }
         for id in confirmed {
             self.log(id, now, AuditEvent::Released(ReleaseReason::Fault));
+        }
+    }
+
+    /// Writes the wanted state again, to find lines that were lost without anybody using them.
+    /// Call it about once a second.
+    pub fn check(&mut self, now: Instant) {
+        let (mut lost, mut idle) = (Vec::new(), Vec::new());
+        for r in &mut self.radios {
+            match r.state {
+                PttState::Tx { .. } if r.line.set(true).is_err() => lost.push(r.id),
+                // It was not keyed, so this is not a stuck PTT.
+                PttState::Idle => {
+                    if let Err(e) = r.line.set(false) {
+                        r.state = PttState::Disconnected;
+                        idle.push((r.id, format!("the PTT line was lost: {e:?}")));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for id in lost {
+            self.on_disconnect(id, now);
+        }
+        for (id, why) in idle {
+            self.log(id, now, AuditEvent::Fault(why));
         }
     }
 
@@ -470,6 +510,21 @@ mod tests {
         let t = Instant::now();
         f.request_tx(VHF, t, &auth()).unwrap();
         f.request_tx(UHF, t, &auth()).unwrap();
+    }
+
+    #[test]
+    fn an_idle_radio_whose_line_fails_is_out_of_use_but_locks_nobody() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        a.fail_with(Some(PttError::Io("no answer".into())));
+        f.check(t);
+        assert_eq!(f.state(VHF), Some(&PttState::Disconnected), "it was not keyed, so it is not a fault");
+        f.request_tx(UHF, t, &auth()).unwrap();
+        let faults = f.audit().iter().filter(|e| matches!(e.event, AuditEvent::Fault(_))).count();
+        f.check(t);
+        assert_eq!((faults, f.audit().len()), (1, 2), "told once");
+        a.fail_with(None);
+        assert!(f.reconnect(VHF, t));
     }
 
     #[test]
@@ -612,6 +667,33 @@ mod tests {
             PttController::new(UHF, b, Duration::from_secs(10)),
         ]);
         f.request_tx(UHF, Instant::now(), &auth()).unwrap();
+    }
+
+    #[test]
+    fn releasing_an_absent_line_that_was_not_keyed_is_no_fault() {
+        let a = MockPtt::default();
+        a.fail_with(Some(PttError::Disconnected));
+        let mut f = Fleet::new(vec![PttController::new(VHF, a.clone(), Duration::from_secs(10))]);
+        let t = Instant::now();
+        f.release(VHF, t, ReleaseReason::Requested);
+        f.shutdown(t);
+        assert!(f.audit().is_empty(), "{:?}", f.audit());
+        // Whether it answers at all is news.
+        a.fail_with(Some(PttError::Io("hangs".into())));
+        f.shutdown(t);
+        assert!(matches!(f.audit().last().unwrap().event, AuditEvent::Fault(_)));
+    }
+
+    #[test]
+    fn losing_the_line_while_transmitting_stays_a_fault_until_it_is_back() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Disconnected));
+        f.release(VHF, t, ReleaseReason::Requested);
+        f.shutdown(t);
+        let faults = f.audit().iter().filter(|e| matches!(e.event, AuditEvent::Fault(_))).count();
+        assert_eq!(faults, 2, "it may still be transmitting at the end, too");
     }
 
     #[test]

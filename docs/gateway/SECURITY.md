@@ -61,5 +61,6 @@ If a radio may transmit what its group says (`transmit = true`, off by default),
 
 1. Keep the gateway on `127.0.0.1`; add a TLS proxy only if remote access is needed.
 2. Use one named credential per person.
-3. Let the service manager stop the gateway with SIGTERM. PTT is released at once. SIGKILL or a power cut cannot be handled in software: a hardware PTT interface must release by itself.
+3. Let the service manager stop the gateway with SIGTERM. PTT is released at once. With a [serial PTT adapter](PTT.md), the system also releases it after a crash or SIGKILL. A frozen computer cannot: set a time limit in the radio.
+   A radio with `transmit = true` transmits what anybody with the right to speak in its group says, from anywhere. Check the members of the group before you switch it on.
 4. Monitor `/readyz` and run `--verify-audit` regularly.

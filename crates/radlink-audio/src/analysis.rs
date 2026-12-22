@@ -1,7 +1,5 @@
 //! Pure signal analysis (no device): level, clipping, silence, buffer, synthetic source.
 
-use std::collections::VecDeque;
-
 /// dBFS floor for a zero signal (avoids -inf).
 pub const FLOOR_DBFS: f32 = -120.0;
 
@@ -60,64 +58,6 @@ impl SilenceDetector {
             self.quiet_ms = 0;
         }
         self.quiet_ms >= self.hold_ms
-    }
-}
-
-/// Bounded sample buffer with underrun/overrun counters and measured latency.
-#[derive(Debug)]
-pub struct RingBuffer {
-    data: VecDeque<f32>,
-    capacity: usize,
-    sample_rate: u32,
-    channels: u16,
-    pub overruns: u64,
-    pub underruns: u64,
-}
-
-impl RingBuffer {
-    pub fn new(capacity_samples: usize, sample_rate: u32, channels: u16) -> Self {
-        Self {
-            data: VecDeque::with_capacity(capacity_samples),
-            capacity: capacity_samples,
-            sample_rate,
-            channels,
-            overruns: 0,
-            underruns: 0,
-        }
-    }
-
-    /// Samples that do not fit are dropped and counted as overruns (never silently lost).
-    pub fn push(&mut self, samples: &[f32]) {
-        for &s in samples {
-            if self.data.len() >= self.capacity {
-                self.overruns += 1;
-            } else {
-                self.data.push_back(s);
-            }
-        }
-    }
-
-    /// Fills `out`; the remainder is zero-filled and counted as underruns.
-    pub fn pop_into(&mut self, out: &mut [f32]) {
-        for o in out.iter_mut() {
-            match self.data.pop_front() {
-                Some(s) => *o = s,
-                None => {
-                    *o = 0.0;
-                    self.underruns += 1;
-                }
-            }
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
-
-    /// Latency caused by the current buffer contents, in milliseconds.
-    pub fn latency_ms(&self) -> f32 {
-        let frames = self.data.len() as f32 / self.channels.max(1) as f32;
-        frames * 1000.0 / self.sample_rate.max(1) as f32
     }
 }
 
@@ -186,38 +126,6 @@ mod tests {
         assert!(d.feed(&quiet, 100));
         assert!(!d.feed(&loud, 100), "a signal must reset it");
         assert!(!d.feed(&quiet, 100));
-    }
-
-    #[test]
-    fn ring_buffer_counts_overrun_and_underrun_and_reports_latency() {
-        let mut rb = RingBuffer::new(4800, SR, 1);
-        rb.push(&vec![0.1; 4800]);
-        assert!((rb.latency_ms() - 100.0).abs() < 0.01);
-        rb.push(&[0.1; 10]);
-        assert_eq!(rb.overruns, 10);
-        let mut out = vec![0.0; 4810];
-        rb.pop_into(&mut out);
-        assert_eq!(rb.underruns, 10);
-        assert_eq!(rb.latency_ms(), 0.0);
-    }
-
-    #[test]
-    fn synthetic_loopback_preserves_signal() {
-        // Source -> buffer -> reader: the measured level equals the source.
-        let mut src = SineSource::new(1000.0, SR, 0.5);
-        let mut rb = RingBuffer::new(9600, SR, 1);
-        let mut block = vec![0.0; 480];
-        let mut got = Vec::new();
-        for _ in 0..10 {
-            src.fill(&mut block);
-            rb.push(&block);
-            let mut out = vec![0.0; 480];
-            rb.pop_into(&mut out);
-            got.extend(out);
-        }
-        let r = analyze(&got);
-        assert!((r.peak_dbfs + 6.02).abs() < 0.3);
-        assert_eq!((rb.overruns, rb.underruns), (0, 0));
     }
 
     #[test]

@@ -8,14 +8,14 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-5aa9ff)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-5ef2d6)
-![Status](https://img.shields.io/badge/status-pre--hardware%20%C2%B7%20simulation%20only-yellow)
+![Status](https://img.shields.io/badge/status-pre--hardware%20%C2%B7%20not%20tested%20on%20air-yellow)
 
 [Overview](#-overview) · [Features](#-features) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [API](#-gateway-api) · [Architecture](#-architecture) · [Safety](#%EF%B8%8F-safety-by-design) · [Status](#-honest-status) · [Roadmap](#%EF%B8%8F-roadmap)
 
 </div>
 
 > [!IMPORTANT]
-> RADLINK is **not ready for on-air use**. The gateway has no physical PTT adapter, and no real radio, cable or USB soundcard has been tested yet. Everything it "transmits" is simulated.
+> RADLINK is **not ready for on-air use**. No real radio, cable, PTT adapter or USB soundcard has been tested yet. The gateway only simulates transmitting, unless you [set up a PTT adapter](docs/gateway/PTT.md).
 
 ## 📡 Overview
 
@@ -43,7 +43,7 @@ A radio on a gateway can be a [member of a voice group](docs/gateway/VOICE.md), 
 
 **Gateway**
 
-- **PTT control** with an exclusive interlock, a time limit per radio, emergency release, and retries for a release that was not confirmed
+- **PTT control**, simulated or through a [USB serial adapter](docs/gateway/PTT.md), with an exclusive interlock, a time limit per radio, emergency release, and retries for a release that was not confirmed
 - **Live audio capture** with levels, clipping, silence, latency, overruns and automatic reconnect
 - **AutoTone**: finds CTCSS and DCS tones in received audio, then waits for an operator to confirm them
 - **Health per subsystem**: PTT, audio, audit and watchdog are reported separately
@@ -53,7 +53,7 @@ A radio on a gateway can be a [member of a voice group](docs/gateway/VOICE.md), 
 **Voice**
 
 - **One speaks, the others listen.** The server decides who may speak, and a transmission ends after a time limit or a lost connection
-- **Conventional radios in the same groups**, through a gateway; transmitting on the radio is simulated for now
+- **Conventional radios in the same groups**, through a gateway, without an extra device for their users
 - **PTT button of the handheld**, learned by pressing it, also with the screen off where the device allows it
 - **Joining with a QR code** that works once; a lost device is removed at once
 - **Your own server.** No voice is stored, and the microphone is off unless you speak
@@ -128,6 +128,8 @@ This is an excerpt; `[interlock]` and `[auth]` are also required.
 | `--data-dir <dir>` | Keep configuration, tokens and audit log in one folder; `--init` creates it with random tokens |
 | `--install-service` · `--uninstall-service` | Windows service; add `--start` to start it |
 | `--list-audio` | Show the sound cards and how to refer to them |
+| `--list-serial` | Show the serial ports for a [PTT adapter](docs/gateway/PTT.md) |
+| `--test-ptt <radio>` | Transmit for one second, after a confirmation |
 | `--setup-audio` | Listen to the inputs, assign cards to radios and save the choice |
 | `--central` | Overview of [several gateways](docs/gateway/CENTRAL.md) instead of a gateway |
 | `--apply-proposal` | Show and, if you agree, apply the configuration proposed by the centre |
@@ -218,7 +220,7 @@ Audio capture and the PTT watchdog run apart from HTTP requests, so a slow reque
 - **No audit, no TX.** If the audit log cannot be written, new TX is refused; releases still work.
 - **No guessing.** Pinouts, levels and protocols stay `UNVERIFIED` until they are measured.
 
-Software cannot release PTT after a power cut or a killed process. A hardware interface must do that by itself. See [Security](docs/gateway/SECURITY.md) for the threat model.
+If the computer freezes, software cannot release PTT. Set a time limit in the radio, too. See [Security](docs/gateway/SECURITY.md) for the threat model.
 
 ## 🔎 Honest status
 
@@ -227,11 +229,12 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Area | State |
 |---|---|
 | USB detection, compatibility database | ✅ Built · tested with fake devices |
-| Gateway PTT, interlock, audit, access control | ✅ Built · simulated PTT only |
+| Gateway PTT, interlock, audit, access control | ✅ Built · tested with simulated radios |
+| PTT through USB serial (RTS, DTR) | 🧪 Emulated FTDI adapter in a VM · no real adapter, no radio, not on Windows |
 | Audio capture, device loss | 🧪 Tested with virtual ALSA devices · no real soundcard |
 | Sound card detection and setup | 🧪 Internal, USB and equal cards, emulated in a VM · no real soundcard |
 | AutoTone (CTCSS/DCS) | 🧪 Tested with generated signals · no radio audio |
-| Audio playback | 🧪 Library only · the gateway never opens it |
+| Playing a voice group to a radio | 🧪 Virtual sound card, real LiveKit · no real soundcard, no radio |
 | Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
 | Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
 | Central audit archive (PostgreSQL) | 🧪 Tested in CI with PostgreSQL 17 · optional |
@@ -240,22 +243,22 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Linux service package | 🧪 Installed in a Debian 13 VM · not on a real machine yet |
 | Proxmox container script | 🧪 Dry run only · not on a real Proxmox host yet |
 | Voice server and Android app | 🧪 Emulators with Android 9 and 15, real LiveKit · no real handheld, no mobile network |
-| Radios in voice groups | 🧪 Both ways with the app in an emulator · simulated receiver and PTT, no playback, no real radio |
-| Radio protocols, physical PTT | ⏳ Need hardware and documentation |
+| Radios in voice groups | 🧪 Both ways with the app in an emulator · no real radio |
+| Radio protocols, connector of the SCOM FC10 PRO | ⏳ Need hardware and documentation |
 
 ## 🗺️ Roadmap
 
 - [x] PTT safety, access control, audit log, CI checks
 - [x] Audio capture engine and AutoTone from live audio (software)
 - [ ] First USB soundcard test record
-- [ ] Physical PTT adapter for the SCOM FC10 PRO
-- [ ] Audio playback to a radio
+- [x] PTT through a USB serial adapter, and playback to a radio (software)
+- [ ] First transmission of a SCOM FC10 PRO, with a test record
 - [x] Radio profiles from Programming to the Gateway
 - [ ] First real radio protocol
 - [x] Windows installer and service, with automatic updates
 - [x] Central audit archive in PostgreSQL for one or more gateways
 - [x] Voice server and app for Android PoC handhelds and phones
-- [x] Radios on a gateway as members of a voice group (simulated transmission)
+- [x] Radios on a gateway as members of a voice group
 - [x] Several gateways on one page, with alerts and configuration proposals
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.

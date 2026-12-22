@@ -21,13 +21,13 @@ async function refresh() {
   if (!s.ok) return;
   const d = s.data;
   const h = d.health;
-  $('banner').textContent = 'Mode: ' + h.mode + (h.mode === 'SIMULATION' ? ' — no real radio and no RF transmission' : '') + '. Gateway: ' + d.gateway_id + ' v' + d.version + ' · Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + (d.interlock && d.interlock.mode ? d.interlock.mode : JSON.stringify(d.interlock));
+  $('banner').textContent = 'Mode: ' + h.mode + (h.mode === 'SIMULATION' ? ' — no real radio and no RF transmission' : ' — radios with a real PTT transmit') + '. Gateway: ' + d.gateway_id + ' v' + d.version + ' · Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + (d.interlock && d.interlock.mode ? d.interlock.mode : JSON.stringify(d.interlock));
   const tb = $('radios'); tb.replaceChildren();
   for (const r of d.radios) {
     const tr = el('tr');
-    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, audioText(r.audio), r.ptt]) tr.append(el('td', String(v)));
+    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, audioText(r.audio) + (r.audio.playback ? ' · playback ' + r.audio.playback : ''), r.ptt + (r.ptt_physical ? ' (real)' : ' (simulated)') + (r.ptt_problem ? ' · ' + r.ptt_problem : '')]) tr.append(el('td', String(v)));
     const td = el('td');
-    const tx = el('button', 'TX'); tx.onclick = () => act('/api/tx/request', { radio: r.id });
+    const tx = el('button', 'TX'); tx.onclick = () => { if (!r.ptt_physical || confirm(r.name + ' will really transmit, without sound, until you press Release. Continue?')) act('/api/tx/request', { radio: r.id }); };
     const rel = el('button', 'Release'); rel.onclick = () => act('/api/tx/release', { radio: r.id });
     td.append(tx, ' ', rel);
     if (r.ptt.startsWith('fault')) {

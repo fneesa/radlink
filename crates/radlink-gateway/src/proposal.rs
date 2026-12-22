@@ -8,7 +8,7 @@ use std::error::Error;
 use std::io::Write;
 use std::path::Path;
 
-use radlink_config::{ConfigError, GatewayConfig};
+use radlink_config::{ConfigError, GatewayConfig, PttMethod};
 use tokio_postgres::Client;
 
 use crate::archive::{self, Res};
@@ -83,6 +83,11 @@ pub fn check(current: &str, proposed: &str) -> Result<String, String> {
         if !same {
             return Err(format!("{what} can only be changed on the gateway itself"));
         }
+    }
+    // Whoever sets up the PTT has to be at the radio.
+    let ptt = |c: &GatewayConfig, id| c.radios.iter().find(|r| r.id == id).map(|r| r.ptt.clone());
+    if new.radios.iter().any(|r| r.ptt != ptt(&old, r.id).unwrap_or(PttMethod::Unverified)) {
+        return Err("the PTT of a radio can only be changed on the gateway itself".into());
     }
     canonical(&new)
 }
@@ -227,13 +232,18 @@ pub mod tests {
                 "[voice]\nserver = \"https://v.example.org\"\n[[voice.radios]]\nradio = 1\n[[radios]]",
                 "[voice]",
             ),
-            ("monitor_only", "controlled_bridge", "PTT"),
+            ("monitor_only", "controlled_bridge", "controlled_bridge"),
             ("max_tx_secs = 60", "max_tx_secs = 0", "max_tx_secs"),
+            (
+                "kind = \"unverified\"",
+                "kind = \"serial\"\nport = \"COM3\"\nline = \"rts\"",
+                "PTT of a radio can only be changed on the gateway",
+            ),
         ] {
             let new = old.replacen(from, to, 1);
             assert_ne!(old, new, "{from}");
             match proposal(&old, new).state(&old) {
-                State::Invalid(m) => assert!(m.contains(word) || m.contains("unverified"), "{m}"),
+                State::Invalid(m) => assert!(m.contains(word), "{m}"),
                 s => panic!("{from}: {s:?}"),
             }
         }

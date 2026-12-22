@@ -1,5 +1,5 @@
 //! Gateway audio layer: device enumeration (CPAL), stable device selection,
-//! level analysis, clipping/silence detection, latency-measured buffering, and a synthetic test source.
+//! level analysis, clipping/silence detection, and a synthetic test source.
 //!
 //! Limitations:
 //! - `by_path` with a physical place and `usb_serial` work on Linux only. On Windows `by_path` takes

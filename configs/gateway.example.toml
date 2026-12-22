@@ -40,7 +40,7 @@ capture = false                  # true: open capture streams, show levels, and 
 # server = "https://voice.example.org"
 # [[voice.radios]]
 # radio = 1
-# transmit = false                    # true: also transmit what the group says
+# transmit = false                    # true: also transmit what the group says; needs [radios.ptt]
 # open_dbfs = -45                     # sound above this level counts as a received signal
 # hang_ms = 600                       # and so long after it
 
@@ -58,6 +58,11 @@ max_tx_secs = 60
 auto = true
 [radios.audio_out]
 auto = true
+# Without this, transmitting is only simulated. With it, the radio REALLY transmits: docs/gateway/PTT.md
+# [radios.ptt]
+# kind = "serial"
+# port = "/dev/serial/by-id/usb-..."   # see --list-serial; on Windows "COM3"
+# line = "rts"                         # or "dtr", see the manual of the adapter
 # Tones you KNOW this radio can be set to. Without it AutoTone only reports what it hears.
 # [radios.tones]
 # ctcss = true

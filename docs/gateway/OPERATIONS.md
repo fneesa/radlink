@@ -1,6 +1,6 @@
 # Gateway Operations
 
-The gateway is still a simulation: it has no physical PTT adapter. This guide covers running the service itself. The Linux package has only been installed in a Debian 13 virtual machine; the Windows installer is tested in CI on Windows Server 2025 only.
+No real radio has been tested, and transmitting is a simulation unless you [set up a PTT adapter](PTT.md). This guide covers running the service itself. The Linux package has only been installed in a Debian 13 virtual machine; the Windows installer is tested in CI on Windows Server 2025 only.
 
 The commands below are for Linux. For Windows, see [Windows](#windows).
 
@@ -60,6 +60,7 @@ To restore, run `install.sh` on the new machine, stop the service, unpack the ar
 |---|---|---|
 | A radio shows `fault` | Its PTT release was not confirmed. **It may still be transmitting**; other radios stay locked | Switch the radio off or unplug its PTT. Check it, then clear the fault as admin |
 | `audit: cannot be written` | The disk is full, failing or slower than 0.5 s. New TX is refused, releases work | Free or replace the disk; the gateway recovers by itself |
+| `ptt` not ready | The serial adapter of a radio is missing or does not answer; the reason is shown behind it | See [Keying a radio](PTT.md#known-limits). The radio comes back by itself |
 | `audio` not ready | A device is missing, ambiguous or delivers no samples | Check the cable and the selectors with `/api/audio/devices` |
 | The service does not start | The log names the reason: configuration, tokens, or an audit file in use | Fix it; nothing transmits meanwhile |
 | The machine lost power during TX | The software could not release PTT | Check the radio by hand |
