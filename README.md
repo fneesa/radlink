@@ -85,7 +85,7 @@ TX stays refused until the soundcard selectors in the configuration match real d
 cargo run -p radlink-web -- --demo
 ```
 
-**Prebuilt files** are attached to each run on the [Actions](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml) page: `radlink-windows` (desktop, web, gateway) and `radlink-linux` (web, gateway, systemd service). To run the gateway as a Linux service, see [Operations](docs/gateway/OPERATIONS.md).
+**Prebuilt files** are attached to each run on the [Actions](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml) page: `radlink-windows` with the installer `radlink-setup-x64.exe`, and `radlink-linux` with a systemd service. [Operations](docs/gateway/OPERATIONS.md) covers installing, updating and recovery on both.
 
 ## ⚙️ Configuration
 
@@ -117,6 +117,8 @@ This is an excerpt; `[interlock]` and `[auth]` are also required.
 | `--config <file>` | Configuration file (default `configs/gateway.toml`) |
 | `--addr <ip:port>` | Listen address (default `127.0.0.1:8100`). Non-local addresses need `remote_access = "behind_tls_proxy"` |
 | `--audit-file <file>` | Audit log (default `audit/gateway-audit.jsonl`) |
+| `--data-dir <dir>` | Keep configuration, tokens and audit log in one folder; `--init` creates it with random tokens |
+| `--install-service` · `--uninstall-service` | Windows service; add `--start` to start it |
 | `--verify-audit <file>` | Check an audit log and exit |
 | `--hash-token` | Turn a token from standard input into a token file entry |
 
@@ -212,8 +214,9 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Audio capture, device loss | 🧪 Tested with virtual ALSA devices · no real soundcard |
 | AutoTone (CTCSS/DCS) | 🧪 Tested with generated signals · no radio audio |
 | Audio playback | 🧪 Library only · the gateway never opens it |
-| Windows desktop app | 🧪 Built in CI · never run by us |
-| Linux service package | 🧪 Built · not installed on a production machine yet |
+| Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
+| Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
+| Linux service package | 🧪 Built · not installed on a real machine yet |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
 ## 🗺️ Roadmap
@@ -224,7 +227,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [ ] Physical PTT adapter for the SCOM FC10 PRO
 - [ ] Audio playback to a radio
 - [ ] Profile export from Programming, first real radio protocol
-- [ ] Windows installer and service
+- [x] Windows installer and service
 - [ ] Several gateways under one central API with PostgreSQL
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.

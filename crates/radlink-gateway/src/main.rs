@@ -6,12 +6,15 @@
 //!
 //! Run: RADLINK_ADMIN_TOKEN=... RADLINK_OPERATOR_TOKEN=... \
 //!   cargo run -p radlink-gateway -- --config configs/gateway.toml [--addr 127.0.0.1:8100]
+//! `--data-dir <dir>` keeps configuration, tokens and audit log together; `--init` creates them.
+//! Windows: `--install-service [--start]` and `--uninstall-service`, both as administrator.
 //! Tools: `--verify-audit <file>` checks an audit log, `--hash-token` hashes a token from stdin.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
+use std::future::Future;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -41,8 +44,12 @@ use sha2::{Digest, Sha256};
 
 mod audit_sink;
 mod auth;
+#[cfg(windows)]
+mod service;
+mod setup;
 use audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
 use auth::{Action, Auth, Identity, Role};
+use setup::DataDir;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
@@ -1337,6 +1344,15 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
         );
         return Ok(true);
     }
+    if args.iter().any(|a| a == "--init") {
+        let dir = data_dir(args).ok_or("--init needs --data-dir <dir>")?;
+        if dir.init()? {
+            println!("Created. The generated tokens are in {}", dir.first_login().display());
+        } else {
+            println!("The tokens exist already; nothing was changed.");
+        }
+        return Ok(true);
+    }
     if args.iter().any(|a| a == "--hash-token") {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
@@ -1350,19 +1366,61 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
     Ok(false)
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+fn arg(args: &[String], key: &str) -> Option<String> {
+    args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn data_dir(args: &[String]) -> Option<DataDir> {
+    arg(args, "--data-dir").map(|d| DataDir(d.into()))
+}
+
+/// Configuration and audit file. Explicit options win over `--data-dir`.
+fn paths(args: &[String]) -> (PathBuf, PathBuf) {
+    let dir = data_dir(args);
+    let pick = |key: &str, inside: &dyn Fn(&DataDir) -> PathBuf, default: &str| {
+        arg(args, key).map(PathBuf::from).or_else(|| dir.as_ref().map(inside)).unwrap_or_else(|| default.into())
+    };
+    (
+        pick("--config", &DataDir::config, "configs/gateway.toml"),
+        pick("--audit-file", &|d| d.audit().join("gateway-audit.jsonl"), "audit/gateway-audit.jsonl"),
+    )
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if service::handle(&args)? {
+        return Ok(());
+    }
     if run_tool(&args)? {
         return Ok(());
     }
-    let arg = |k: &str, d: &str| {
-        args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| d.to_string())
-    };
-    let path = arg("--config", "configs/gateway.toml");
-    let addr: SocketAddr = arg("--addr", "127.0.0.1:8100").parse()?;
+    run(args, stop_signal(), || {})
+}
 
-    let text = std::fs::read_to_string(&path)
+/// Runs [`serve`] to its end. A device scan that hangs in the driver must not delay the exit.
+fn run(
+    args: Vec<String>,
+    stop: impl Future<Output = ()> + Send + 'static,
+    ready: impl FnOnce(),
+) -> Result<(), Box<dyn Error>> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let result = rt.block_on(serve(args, stop, ready));
+    rt.shutdown_background();
+    result
+}
+
+/// Runs the gateway until `stop` completes. `ready` is called once it accepts connections.
+async fn serve(
+    args: Vec<String>,
+    stop: impl Future<Output = ()> + Send + 'static,
+    ready: impl FnOnce(),
+) -> Result<(), Box<dyn Error>> {
+    let (path, audit_path) = paths(&args);
+    let path = path.display();
+    let addr: SocketAddr = arg(&args, "--addr").unwrap_or_else(|| "127.0.0.1:8100".into()).parse()?;
+
+    let text = std::fs::read_to_string(path.to_string())
         .map_err(|e| format!("cannot read {path}: {e} (copy configs/gateway.example.toml and adjust it)"))?;
     let cfg = radlink_config::parse(&text).map_err(|e| match e {
         radlink_config::ConfigError::Parse(m) => format!("configuration could not be parsed: {m}"),
@@ -1374,10 +1432,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     check_bind(addr, &cfg)?;
     let app = build_state(cfg)?;
     let core = app.core.clone();
-    let audit_path = arg("--audit-file", "audit/gateway-audit.jsonl");
     let meta = SinkMeta { gateway: app.config.gateway_id.clone(), boot: boot_id().into() };
-    let file = JsonlFileSink::open(Path::new(&audit_path), meta, Rotation::default())
-        .map_err(|e| format!("cannot open audit file {audit_path}: {e}"))?;
+    let file = JsonlFileSink::open(&audit_path, meta, Rotation::default())
+        .map_err(|e| format!("cannot open audit file {}: {e}", audit_path.display()))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     {
         let mut c = lock(&core);
@@ -1439,10 +1496,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let sc = core.clone();
     tokio::spawn(async move {
-        stop_signal().await;
+        stop.await;
         lock(&sc).begin_shutdown(Instant::now());
         let _ = stop_tx.send(true);
     });
+    ready();
     let mut stop_wait = stop_rx.clone();
     let server = axum::serve(listener, router(app)).with_graceful_shutdown(async move {
         let _ = stop_wait.changed().await;
@@ -2214,5 +2272,35 @@ mod tests {
         assert_eq!(detect(app.clone()).await, StatusCode::CONFLICT, "its own transmission is not received audio");
         assert_eq!(tone(&app, "/api/tone/detect", json!({"radio": 9})).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&app, "GET", "/api/tone", None, None, None).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn a_data_directory_sets_both_paths_unless_they_are_given() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (config, audit) = paths(&args(&["--data-dir", "d"]));
+        assert_eq!(config, Path::new("d").join("gateway.toml"));
+        assert_eq!(audit, Path::new("d").join("audit").join("gateway-audit.jsonl"));
+        let (config, audit) = paths(&args(&["--config", "c.toml"]));
+        assert_eq!((config, audit), ("c.toml".into(), "audit/gateway-audit.jsonl".into()));
+    }
+
+    /// The path a Windows service takes: started, told to stop by the system, PTT released.
+    #[tokio::test]
+    async fn serve_reports_ready_and_ends_when_told_to_stop() {
+        let d = DataDir(std::env::temp_dir().join(format!("radlink-serve-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&d.0);
+        d.init().unwrap();
+        let args = ["--data-dir", d.0.to_str().unwrap(), "--addr", "127.0.0.1:0"].map(String::from).to_vec();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let mut tx = Some(tx);
+        let stop = async move {
+            let _ = rx.await;
+        };
+        // Stopping is only requested by `ready`, so a gateway that never gets there would hang.
+        let run = serve(args, stop, || tx.take().unwrap().send(()).unwrap());
+        tokio::time::timeout(Duration::from_secs(20), run).await.unwrap().unwrap();
+        let r = audit_sink::verify(&d.audit().join("gateway-audit.jsonl")).unwrap();
+        assert!(r.records >= 1);
+        std::fs::remove_dir_all(&d.0).unwrap();
     }
 }

@@ -81,11 +81,22 @@ jobs:
       - name: Test (without desktop)
         run: cargo test --locked --workspace --exclude radlink-desktop
       - name: Build release
+        env:
+          # No separate Visual C++ runtime needed on the target machine.
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --locked --release -p radlink-desktop -p radlink-web -p radlink-gateway
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" packaging\windows\radlink.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test installer
+        shell: pwsh
+        run: packaging\windows\test-installer.ps1 -Setup (Resolve-Path dist\radlink-setup-x64.exe)
       - name: Collect results
         shell: bash
         run: |
-          mkdir dist
           cp target/release/radlink-desktop.exe target/release/radlink-web.exe target/release/radlink-gateway.exe LICENSE NOTICE dist/
           echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > dist/BUILD-INFO.txt
           cd dist && sha256sum *.exe LICENSE NOTICE BUILD-INFO.txt > SHA256SUMS.txt
