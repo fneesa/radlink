@@ -23,7 +23,7 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequenc
 
 1. **Audio**: CPAL supports Windows (WASAPI) and Linux (ALSA). One code base is possible, but stable device identification differs per OS (Linux: by-path/USB serial; Windows: endpoint ID). A per-OS identification layer is needed.
 2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same, the implementation is per OS. The PTT method is unverified for the FC10 PRO.
-3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping.
+3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping. *(Done 2026-12-22.)*
 4. **PostgreSQL on Windows**: heavier for a small pilot. Proposal: configuration storage behind a trait, PostgreSQL as the main backend; the Windows backend decision awaits approval.
 5. **UI**: the gateway uses a web dashboard (same on both OSes). GPUI stays only for the Windows Programming desktop app.
 6. **GPUI Linux build limitation**: `xattr 0.2.3` fails on the Linux development machine. Linux for the Programming desktop app is unproven; the Programming web interface is the Linux path that already works.

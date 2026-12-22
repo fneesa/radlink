@@ -4,7 +4,9 @@
 //!
 //! This application only displays status. There are no write operations to devices.
 
-use std::path::Path;
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
@@ -18,7 +20,6 @@ use radlink_monitor::{demo::DemoSource, platform::PlatformSource, start};
 const POLL_EVERY: Duration = Duration::from_millis(500);
 const STABLE_FOR: Duration = Duration::from_millis(800);
 const UI_TICK: Duration = Duration::from_millis(300);
-const LOG_DIR: &str = "logs";
 
 // Simple dark palette. Status colours are kept separate so they are easy to change.
 const BG: u32 = 0x14181D;
@@ -184,6 +185,11 @@ fn step_box(label: &'static str, step: &StepStatus) -> impl IntoElement {
         .child(div().text_xs().text_color(rgb(MUTED)).child(detail.clone()))
 }
 
+/// Per user, because an installed program cannot write next to itself.
+fn log_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("RADLINK").join("logs")).unwrap_or("logs".into())
+}
+
 fn main() {
     let demo = std::env::args().any(|a| a == "--demo");
     let db = CompatDb::bundled().expect("bundled compatibility database is invalid");
@@ -194,7 +200,7 @@ fn main() {
         start(PlatformSource, POLL_EVERY, STABLE_FOR)
     };
     let mode: &'static str = if demo { "demo" } else { "device" };
-    let service = Service::new(handle, db, mode, Some(Path::new(LOG_DIR))).expect("failed to open the log file");
+    let service = Service::new(handle, db, mode, Some(&log_dir())).expect("failed to open the log file");
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
