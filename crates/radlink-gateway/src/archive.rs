@@ -18,8 +18,8 @@ use tokio_postgres::config::{Host, SslMode};
 use tokio_postgres::{Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::audit_sink::{read_after, Sealed};
 use crate::proposal;
+use radlink_service::audit_sink::{read_after, Sealed};
 
 /// The oldest schema with everything this gateway needs. Newer ones only add to it.
 const SCHEMA_VERSION: i32 = 2;
@@ -148,7 +148,7 @@ impl Archive {
         db.execute(
             "INSERT INTO radlink.gateways (gateway, version) VALUES ($1, $2)
              ON CONFLICT (gateway) DO UPDATE SET version = excluded.version, last_seen = now()",
-            &[&self.gateway, &crate::VERSION],
+            &[&self.gateway, &radlink_service::VERSION],
         )
         .await?;
         db.execute(
@@ -323,8 +323,8 @@ pub async fn connect(cfg: &ArchiveConfig) -> Res<Client> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::audit_sink::tests::{tmp, TempDir};
-    use crate::audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta};
+    use radlink_service::audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta};
+    use radlink_service::testing::{tmp, TempDir};
 
     fn url_file(d: &TempDir, url: &str) -> PathBuf {
         let p = d.0.join("url");
@@ -387,7 +387,8 @@ pub mod tests {
     /// A gateway of its own per test, so that tests can share one database.
     fn local(name: &str, rotation: Rotation) -> Local {
         let dir = tmp(name);
-        let boot: String = crate::auth::hash_token(&format!("{name}{:?}", std::time::SystemTime::now()))[..8].into();
+        let boot: String =
+            radlink_service::auth::hash_token(&format!("{name}{:?}", std::time::SystemTime::now()))[..8].into();
         let gateway = format!("{name}-{boot}");
         let audit = dir.0.join("a.jsonl");
         let sink = JsonlFileSink::open(&audit, SinkMeta { gateway: gateway.clone(), boot }, rotation).unwrap();

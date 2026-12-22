@@ -5,7 +5,7 @@ use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::auth::hash_token;
+use radlink_service::auth::hash_token;
 
 const EXAMPLE: &str = include_str!("../../../configs/gateway.example.toml");
 /// The line in the example that is replaced by the real path.
@@ -92,7 +92,7 @@ pub fn replace(path: &Path, new: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::{Auth, Role};
+    use radlink_service::auth::{Auth, Role};
 
     fn fresh(name: &str) -> DataDir {
         let d = std::env::temp_dir().join(format!("radlink setup' {name} {}", std::process::id()));

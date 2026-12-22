@@ -4584,6 +4584,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "radlink-floor"
+version = "0.1.0"
+
+[[package]]
 name = "radlink-gateway"
 version = "0.1.0"
 dependencies = [
@@ -4596,6 +4600,7 @@ dependencies = [
  "radlink-diag",
  "radlink-profile",
  "radlink-ptt",
+ "radlink-service",
  "radlink-tone",
  "rustls",
  "rustls-native-certs",
@@ -4635,6 +4640,14 @@ dependencies = [
 [[package]]
 name = "radlink-ptt"
 version = "0.1.0"
+
+[[package]]
+name = "radlink-service"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "radlink-tone"

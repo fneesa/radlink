@@ -31,15 +31,19 @@ pub enum Action {
     ExportAudit,
     ClearFault,
     ProposeConfig,
+    ManageVoice,
 }
 
 impl Action {
     pub fn min_role(self) -> Role {
         match self {
             Self::View | Self::Transmit | Self::Release | Self::Simulate | Self::Tone => Role::Operator,
-            Self::ReadConfig | Self::CheckConfig | Self::ExportAudit | Self::ClearFault | Self::ProposeConfig => {
-                Role::Admin
-            }
+            Self::ReadConfig
+            | Self::CheckConfig
+            | Self::ExportAudit
+            | Self::ClearFault
+            | Self::ProposeConfig
+            | Self::ManageVoice => Role::Admin,
         }
     }
 }
@@ -225,18 +229,9 @@ impl Auth {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-
-    /// Writes a token file that is not writable by others, whatever the umask.
-    pub fn write_file(path: &Path, text: &str) {
-        std::fs::write(path, text).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
-    }
+    use crate::testing::write_file;
 
     const T1: &str = "token-one-0123456789";
     const T2: &str = "token-two-0123456789";
@@ -283,7 +278,7 @@ pub mod tests {
 
     #[test]
     fn a_broken_token_file_keeps_the_previous_credentials_and_reports_it_once() {
-        let d = crate::audit_sink::tests::tmp("auth-broken");
+        let d = crate::testing::tmp("auth-broken");
         let f = d.0.join("t");
         write_file(&f, &format!("operator dewi {}\n", hash_token(T1)));
         let a = Auth::new([]);
@@ -302,7 +297,7 @@ pub mod tests {
     #[test]
     fn a_token_file_others_can_write_is_refused() {
         use std::os::unix::fs::PermissionsExt;
-        let d = crate::audit_sink::tests::tmp("auth-perm");
+        let d = crate::testing::tmp("auth-perm");
         let f = d.0.join("t");
         write_file(&f, &format!("operator dewi {}\n", hash_token(T1)));
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o622)).unwrap();

@@ -46,16 +46,15 @@ use sha2::{Digest, Sha256};
 
 mod alert;
 mod archive;
-mod audit_sink;
-mod auth;
 mod central;
 mod proposal;
 #[cfg(windows)]
 mod service;
 mod setup;
 mod sound;
-use audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
-use auth::{Action, Auth, Identity, Role};
+use radlink_service::audit_sink::{self, AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
+use radlink_service::auth::{self, Action, Auth, Identity, Role};
+use radlink_service::VERSION;
 use setup::DataDir;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
@@ -549,12 +548,6 @@ impl Core {
         (ready, body)
     }
 }
-
-/// Releases are numbered by the build; a local build has the version from Cargo.toml.
-const VERSION: &str = match option_env!("RADLINK_VERSION") {
-    Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
-};
 
 #[derive(Clone)]
 struct AppState {
@@ -1747,7 +1740,7 @@ mod tests {
     #[tokio::test]
     async fn audit_is_persisted_and_failure_blocks_new_tx() {
         let app = app_with(|_| {});
-        let sink = audit_sink::tests::MemSink::default();
+        let sink = radlink_service::testing::MemSink::default();
         lock(&app.core).sink = Some(Box::new(sink.clone()));
         let (s, _) = call(&app, "POST", "/api/tx/request", Some(OPER), Some("alice"), Some(json!({"radio": 1}))).await;
         assert_eq!(s, StatusCode::OK);
@@ -2211,7 +2204,7 @@ mod tests {
         }
         c.flush_audit(None);
         assert_eq!(c.unsaved.len(), UNSAVED_MAX);
-        let mem = audit_sink::tests::MemSink::default();
+        let mem = radlink_service::testing::MemSink::default();
         c.sink = Some(Box::new(mem.clone()));
         c.flush_audit(None);
         assert!(c.audit_ok);
@@ -2299,10 +2292,10 @@ mod tests {
 
     #[tokio::test]
     async fn named_credentials_set_the_operator_and_can_be_revoked_while_running() {
-        let d = audit_sink::tests::tmp("tokens");
+        let d = radlink_service::testing::tmp("tokens");
         let file = d.0.join("tokens");
         let token = "named-token-0123456789-0123456789-abc";
-        auth::tests::write_file(&file, &format!("operator dewi {}\n", auth::hash_token(token)));
+        radlink_service::testing::write_file(&file, &format!("operator dewi {}\n", auth::hash_token(token)));
         let app = app_with(|_| {});
         app.auth.watch_file(&file).unwrap();
         // The name comes from the credential; the header cannot override it.
@@ -2311,7 +2304,7 @@ mod tests {
         let (_, v) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
         assert!(v.as_array().unwrap().iter().any(|e| e["event"] == "TX by dewi"), "{v}");
         assert!(!v.to_string().contains("mallory"));
-        auth::tests::write_file(&file, "# nobody\n");
+        radlink_service::testing::write_file(&file, "# nobody\n");
         assert!(app.auth.reload_file().unwrap().is_ok());
         assert_eq!(call(&app, "GET", "/api/status", Some(token), None, None).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(call(&app, "GET", "/api/status", Some(OPER), None, None).await.0, StatusCode::OK);

@@ -13,6 +13,7 @@ radlink-audio = { workspace = true }
 radlink-diag = { workspace = true }
 radlink-profile = { workspace = true }
 radlink-tone = { workspace = true }
+radlink-service = { workspace = true }
 toml = "0.8"
 toml_edit = "0.22"
 serde = { workspace = true }
@@ -31,5 +32,6 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 windows-service = "0.8"
 
 [dev-dependencies]
+radlink-service = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
