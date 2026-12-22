@@ -142,8 +142,14 @@ class TalkTest {
         assertEquals(listOf(Act.CloseMicrophone, Act.Play(Tone.WARN)), acts.take(2))
         assertEquals(listOf(Protocol.release(100)), sent)
         clear()
-        repeat(3) { talk.everySecond() }
-        assertEquals("asks for new access", listOf(Protocol.select("g-1")), sent)
+        talk.everySecond()
+        assertEquals("asks for new access at once", listOf(Protocol.select("g-1")), sent)
+        clear()
+        talk.room(false)
+        repeat(2) { talk.everySecond() }
+        assertEquals("but not all the time while it cannot be had", emptyList<String>(), sent)
+        talk.everySecond()
+        assertEquals(listOf(Protocol.select("g-1")), sent)
     }
 
     @Test

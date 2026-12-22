@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +29,7 @@ import androidx.test.uiautomator.UiDevice
 import io.livekit.android.ConnectOptions
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -75,6 +77,17 @@ private class LosesOffer(private var number: Int) : OkHttpClient() {
             }
         }
         return socket
+    }
+}
+
+/** Can break the connection to LiveKit, and counts how often LiveKit wants to go on with an old one. */
+private class Breakable : OkHttpClient() {
+    var socket: WebSocket? = null
+    val resumed = AtomicInteger()
+
+    override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+        if (request.url.queryParameter("reconnect") == "1") resumed.incrementAndGet()
+        return super.newWebSocket(request, listener).also { socket = it }
     }
 }
 
@@ -404,6 +417,10 @@ class AppTest {
 
     @Test
     fun the_connection_moves_from_wifi_to_mobile_data_and_back() {
+        // The test before may have switched it on only just now.
+        val networks = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        waitFor("Wi-Fi", 40) { networks.activeNetworkInfo?.type == ConnectivityManager.TYPE_WIFI }
         ready("Post 3")
         for (wifi in listOf("disable", "enable")) {
             val t = SystemClock.uptimeMillis()
@@ -440,6 +457,30 @@ class AppTest {
             other.end()
             waitFor("end") { state() == State.Idle }
         }
+    }
+
+    @Test
+    fun only_the_app_makes_a_broken_voice_connection_again() {
+        ready("Post 3")
+        val http = Breakable()
+        val other = Peer("Dewi", http = http)
+        speech(other)
+        repeat(3) {
+            val t = SystemClock.uptimeMillis()
+            http.socket!!.cancel()
+            waitFor("loss $it") { other.talk.state != State.Idle }
+            while (onMain { other.talk.state } != State.Idle && SystemClock.uptimeMillis() - t < 20_000) {
+                Thread.sleep(1000)
+                onMain { other.talk.everySecond() }
+            }
+            waitFor("connection $it") { other.talk.state == State.Idle }
+            println("RADLINK voice connection made again: ${SystemClock.uptimeMillis() - t} ms")
+        }
+        assertEquals("LiveKit crashes if it is told to end while it resumes", 0, http.resumed.get())
+        onMain { other.talk.press() }
+        waitFor("the holder") { state() == State.Listening("Dewi") && other.talk.state == State.Speaking }
+        val heard = loudness()
+        assertTrue("heard $heard", heard > 300)
     }
 
     @Test

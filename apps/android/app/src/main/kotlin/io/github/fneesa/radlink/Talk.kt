@@ -114,8 +114,9 @@ class Talk(firstPress: Long, private val send: (String) -> Unit, private val act
 
     /** The voice connection works, or no longer does. */
     fun room(joined: Boolean) {
+        // A connection that worked is made again at once, one that cannot be made only now and then.
+        waiting = if (inRoom && !joined) RETRY - 1 else 0
         inRoom = joined
-        waiting = 0
         if (!joined) {
             stop(Tone.WARN)
             warning = pressed

@@ -24,6 +24,8 @@ import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.network.ReconnectContext
+import io.livekit.android.room.network.ReconnectPolicy
 import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.track.LocalTrackPublication
 import io.livekit.android.room.track.RemoteAudioTrack
@@ -32,6 +34,7 @@ import io.livekit.android.util.flow
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -96,6 +99,16 @@ class Voice(
     /** True from [open] until the first recorded sound. */
     @Volatile private var opening = false
 
+    /**
+     * A broken connection ends, and the app makes a new one. LiveKit 2.32.0 crashes if it is told to
+     * disconnect while it tries to go on with the old one: it then gives the addresses of the server
+     * to a connection that was already freed. The app has to disconnect at any time, for example
+     * because its own connection to the voice server came back first.
+     */
+    private object NoReconnect : ReconnectPolicy {
+        override fun getNextRetryDelay(context: ReconnectContext): Duration? = null
+    }
+
     private class Target(val group: String, val url: String, val token: String, val speak: Boolean)
 
     /** The room this device should be in. */
@@ -154,7 +167,10 @@ class Voice(
 
         val room: Room = LiveKit.create(
             context,
-            RoomOptions(audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 24_000)),
+            RoomOptions(
+                audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 24_000),
+                reconnectPolicy = NoReconnect,
+            ),
             LiveKitOverrides(
                 okHttpClient = http,
                 // WebRTC has one monitor for the whole app, which reports changes of the network even to
@@ -178,8 +194,6 @@ class Voice(
                 room.events.collect { e ->
                     when (e) {
                         is RoomEvent.TrackSubscribed -> slow.execute { volumes() }
-                        is RoomEvent.Reconnecting -> if (ready) joined(false)
-                        is RoomEvent.Reconnected -> if (ready) scope.launch { back(this@Line) }
                         is RoomEvent.Disconnected -> if (ready) {
                             problem = "voice connection ended: ${e.reason}"
                             joined(false)
@@ -232,7 +246,7 @@ class Voice(
             val t = target
             hangUp()
             if (t == null || t !== target) continue
-            val error = try {
+            val failed = try {
                 when {
                     !t.url.startsWith("wss://") && !BuildConfig.DEBUG -> "the address of the voice server is not secure"
                     connect(t) -> null
@@ -244,6 +258,8 @@ class Voice(
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
+            // It may have ended while the rest was being prepared, when nobody listened for that yet.
+            val error = failed ?: if (line?.room?.state == Room.State.CONNECTED) null else "the voice connection ended"
             if (t !== target) continue
             problem = error
             if (error != null) {
@@ -285,7 +301,8 @@ class Voice(
         answered = true
         // LiveKit has only exchanged messages so far. Without this, a blocked port would look like
         // a connection, and people would speak without being heard.
-        room::state.flow.first { it == Room.State.CONNECTED }
+        val state = room::state.flow.first { it == Room.State.CONNECTED || it == Room.State.DISCONNECTED }
+        check(state == Room.State.CONNECTED) { "the voice connection ended" }
         if (t.speak) {
             withContext(slowly) { room.localParticipant.publishAudioTrack(room.localParticipant.createAudioTrack("microphone")) }
             if (!passes(room, patience)) return false
@@ -322,21 +339,6 @@ class Voice(
             (l.room.localParticipant.getTrackPublication(Track.Source.MICROPHONE) as? LocalTrackPublication)?.also { it.muted = true }
         }
         if (l === line) mine = publication
-    }
-
-    /** LiveKit has connected again by itself. It may have published the track anew. */
-    private suspend fun back(l: Line) {
-        val t = target ?: return
-        if (t.speak) {
-            val passes = passes(l.room, SEND_MS)
-            if (l !== line || !ready) return
-            if (!passes) {
-                change(t)
-                return
-            }
-            silence(l)
-        }
-        if (l === line && ready && l.room.state == Room.State.CONNECTED) joined(true)
     }
 
     fun open() {
