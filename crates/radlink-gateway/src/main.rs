@@ -16,14 +16,14 @@ use std::error::Error;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
-    extract::{DefaultBodyLimit, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    middleware::{self, Next},
+    extract::{DefaultBodyLimit, State},
+    http::{header, HeaderMap, StatusCode},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -42,7 +42,6 @@ use radlink_tone::autotone::{RadioToneSupport, SyncError, ToneStatus, ToneSync};
 use radlink_tone::detect::{detect, DetectConfidence, DetectError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 mod alert;
 mod archive;
@@ -54,6 +53,7 @@ mod setup;
 mod sound;
 use radlink_service::audit_sink::{self, AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
 use radlink_service::auth::{self, Action, Auth, Identity, Role};
+use radlink_service::http::{boot_id, check_bind, guard_response, stop_signal};
 use radlink_service::VERSION;
 use setup::DataDir;
 
@@ -1186,41 +1186,6 @@ async fn app_js() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS)
 }
 
-/// Random enough to tell runs apart; not a secret.
-fn boot_id() -> &'static str {
-    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| {
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let h = Sha256::digest(format!("{t}-{}", std::process::id()));
-        h[..4].iter().map(|b| format!("{b:02x}")).collect()
-    })
-}
-
-/// Gives every request an ID (replacing any the client sent) and every response its security headers.
-async fn guard_response(mut req: Request, next: Next) -> Response {
-    static COUNT: AtomicU64 = AtomicU64::new(1);
-    let id = format!("{}-{}", boot_id(), COUNT.fetch_add(1, Ordering::Relaxed));
-    let id = HeaderValue::from_str(&id).expect("hex and digits");
-    req.headers_mut().insert("x-request-id", id.clone());
-    let mut resp = next.run(req).await;
-    let h = resp.headers_mut();
-    h.insert("x-request-id", id);
-    for (k, v) in [
-        (
-            "content-security-policy",
-            "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; \
-             base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        ),
-        ("x-content-type-options", "nosniff"),
-        ("x-frame-options", "DENY"),
-        ("referrer-policy", "no-referrer"),
-        ("cache-control", "no-store"),
-    ] {
-        h.insert(k, HeaderValue::from_static(v));
-    }
-    resp
-}
-
 fn router(app: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -1295,17 +1260,6 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
     })
 }
 
-/// Bearer tokens would cross the network in clear text, so a non-local address needs a decision.
-fn check_bind(addr: SocketAddr, behind_proxy: bool) -> Result<(), String> {
-    if addr.ip().is_loopback() || behind_proxy {
-        return Ok(());
-    }
-    Err(format!(
-        "refusing to listen on {addr}: RADLINK has no TLS of its own. Put a TLS reverse proxy in front of it \
-         and set [network] remote_access = \"behind_tls_proxy\""
-    ))
-}
-
 /// Keeps one capture stream per radio running and publishes the measurements. It has its own thread
 /// because opening a device can block; it never holds the core lock while doing so.
 fn run_capture(app: AppState) {
@@ -1344,45 +1298,6 @@ fn run_capture(app: AppState) {
         }
         lock(&app.core).update_streams(Instant::now(), all);
         std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-/// Completes when the system asks the process to stop. systemd sends SIGTERM, not Ctrl+C.
-async fn stop_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_close, ctrl_shutdown};
-        match (ctrl_close(), ctrl_shutdown()) {
-            (Ok(mut close), Ok(mut down)) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = close.recv() => {}
-                    _ = down.recv() => {}
-                }
-            }
-            _ => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

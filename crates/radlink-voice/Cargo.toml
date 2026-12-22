@@ -14,6 +14,17 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 getrandom = "0.3"
+radlink-diag = { workspace = true }
+axum = { workspace = true, features = ["ws"] }
+ring = "0.17"
+base64 = "0.22"
+# LiveKit is on the same machine or a private network, so no TLS here.
+ureq = { version = "3", default-features = false }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 radlink-service = { workspace = true, features = ["testing"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

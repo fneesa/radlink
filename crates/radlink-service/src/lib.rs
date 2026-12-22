@@ -1,7 +1,8 @@
-//! What the RADLINK servers share: who may do what, and the audit log.
+//! What the RADLINK servers share: who may do what, the audit log, and HTTP basics.
 
 pub mod audit_sink;
 pub mod auth;
+pub mod http;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 

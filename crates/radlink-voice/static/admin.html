@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RADLINK Voice</title>
+<style>
+body{font:14px system-ui,sans-serif;background:#14181d;color:#e6eaef;margin:0;padding:16px;max-width:980px;margin-inline:auto}
+h1{font-size:20px;margin:0 0 8px}h2{font-size:15px;margin:0 0 8px}
+.card{background:#1b2026;border:1px solid #2c343d;border-radius:8px;padding:12px;margin:12px 0}
+.banner{background:#3a2f14;color:#f2c265;border-radius:8px;padding:10px;margin:8px 0}
+.muted,.muted>div:not(.ok):not(.err){color:#97a2af}.err{color:#ff8c84}.ok{color:#6fd399}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #2c343d}
+button,input,select{font:inherit;padding:5px 9px;border-radius:6px;border:1px solid #2c343d;background:#242b33;color:#e6eaef}
+button:disabled{opacity:.5}
+.wrap{overflow-x:auto}
+.danger{border-color:#7a3a36;color:#ff8c84}
+td label{white-space:nowrap}
+#code{font:600 26px ui-monospace,monospace;letter-spacing:3px}
+canvas{background:#fff;border-radius:6px;max-width:100%}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+</style></head><body>
+<h1>RADLINK Voice</h1>
+<div class="card"><h2>Access</h2>
+ <input id="token" type="password" placeholder="Token (kept in this tab's session)" size="30">
+ <button id="save">Save</button> <span id="auth" class="muted"></span></div>
+<div class="banner" id="problem" role="alert" hidden></div>
+<div class="card"><h2>Groups</h2><div class="wrap"><table><thead><tr><th>Group</th><th>Online</th><th>Speaking</th><th></th></tr></thead><tbody id="groups"></tbody></table></div>
+ <p class="admin"><input id="gname" placeholder="Name of a new group" maxlength="40"> <button id="gadd">Add group</button></p></div>
+<div class="card"><h2>Devices</h2><div class="wrap"><table><thead id="dhead"></thead><tbody id="devices"></tbody></table></div>
+ <p class="admin"><input id="dname" placeholder="Name of a new device, e.g. Post 3" maxlength="40"> <button id="dadd">Add device</button></p>
+ <p id="result" role="status"></p></div>
+<div class="card" id="join" hidden><h2 id="jtitle"></h2>
+ <div class="row"><canvas id="qr" role="img" aria-label="QR code with the join link"></canvas>
+ <div><p>Open RADLINK on the device and scan this, or type the server and the code:</p>
+  <p class="muted" id="server"></p><p id="code"></p>
+  <p class="muted">It works once, within 15 minutes. A token the device already has stays valid until then.</p>
+  <button id="jclose">Close</button></div></div></div>
+<div class="card"><h2>Events</h2><div id="events" class="muted"></div></div>
+<script src="/admin.js"></script></body></html>

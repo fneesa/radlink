@@ -291,7 +291,7 @@ fn router(app: App) -> Router {
         .route("/api/gateways/{gateway}/proposal", post(propose))
         .route("/api/events", get(events))
         .layer(DefaultBodyLimit::max(crate::MAX_BODY))
-        .layer(middleware::from_fn(crate::guard_response))
+        .layer(middleware::from_fn(radlink_service::http::guard_response))
         .with_state(app)
 }
 
@@ -356,7 +356,7 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn Error>> {
     let config = load(path)?;
-    crate::check_bind(addr, config.network.remote_access == RemoteAccess::BehindTlsProxy)?;
+    radlink_service::http::check_bind(addr, config.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let auth = Auth::new([]);
     auth.watch_file(Path::new(&config.tokens_file))?;
     let alerts = config.alerts.as_ref().map(|a| alert::Target::load(a, "central")).transpose()?.map(alert::sender);

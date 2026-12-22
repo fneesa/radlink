@@ -133,6 +133,18 @@ impl Hub {
         self.sessions.iter().find(|(_, s)| s.device == device).map(|(c, _)| *c)
     }
 
+    pub fn device_of(&self, conn: Conn) -> Option<&str> {
+        self.sessions.get(&conn).map(|s| s.device.as_str())
+    }
+
+    /// Ends the connection of a device, if it has one.
+    pub fn drop_device(&mut self, device: &str, now: Instant) -> Vec<Out> {
+        let Some(conn) = self.conn_of(device) else { return Vec::new() };
+        let mut out = self.disconnect(conn, now);
+        out.push(Out::Close(conn));
+        out
+    }
+
     /// The group a connected device has chosen.
     pub fn group_of(&self, device: &str) -> Option<Option<&str>> {
         self.sessions.values().find(|s| s.device == device).map(|s| s.group.as_deref())
@@ -216,11 +228,7 @@ impl Hub {
     /// a change of network the old one can look alive for a while.
     pub fn connect(&mut self, device: &str, now: Instant) -> Option<(Conn, Vec<Out>)> {
         let name = self.registry.device(device)?.name.clone();
-        let mut out = Vec::new();
-        if let Some(old) = self.conn_of(device) {
-            out.extend(self.disconnect(old, now));
-            out.push(Out::Close(old));
-        }
+        let mut out = self.drop_device(device, now);
         self.next += 1;
         let conn = Conn(self.next);
         self.sessions.insert(conn, Session { device: device.into(), name, group: None });

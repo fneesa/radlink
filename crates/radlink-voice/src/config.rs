@@ -52,6 +52,10 @@ pub fn parse(text: &str) -> Result<VoiceConfig, String> {
         return Err("floor_limit_secs must be 10..=300".into());
     }
     check_url("public_url", &c.public_url, "https://", "http://")?;
+    // Without TLS, so only for the same machine or a private network.
+    if !c.livekit.api_url.starts_with("http://") {
+        return Err("livekit.api_url must start with http://".into());
+    }
     check_url("livekit.public_url", &c.livekit.public_url, "wss://", "ws://")?;
     Ok(c)
 }
