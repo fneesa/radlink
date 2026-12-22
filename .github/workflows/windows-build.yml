@@ -109,7 +109,8 @@ jobs:
           Build "/DAppVersion=$env:RADLINK_VERSION"
           # Only for the test of automatic updates: a newer version, and one with a gateway that fails.
           $broken = "$pwd\target\broken"
-          New-Item -ItemType Directory $broken | Out-Null
+          # -Force: the build cache may bring the folder back from an earlier run.
+          New-Item -ItemType Directory -Force $broken | Out-Null
           Copy-Item target\release\radlink-*.exe $broken
           Copy-Item "$env:SystemRoot\System32\where.exe" $broken\radlink-gateway.exe
           Build /DAppVersion=0.1.9999998 "/O$pwd\target\next"
