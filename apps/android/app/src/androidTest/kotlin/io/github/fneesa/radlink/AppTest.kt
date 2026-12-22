@@ -1,11 +1,9 @@
 package io.github.fneesa.radlink
 
-import org.junit.Assert.assertFalse
-import org.junit.Assume.assumeTrue
-import android.app.NotificationManager
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -27,22 +25,58 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
+import io.livekit.android.ConnectOptions
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
+import livekit.org.webrtc.PeerConnection
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+
+/** Loses one offer of LiveKit, counted from 1. LiveKit 2.32.0 sometimes does that itself. */
+private class LosesOffer(private var number: Int) : OkHttpClient() {
+    override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+        lateinit var socket: WebSocket
+        // LiveKit ignores messages of any other socket than the one it got.
+        val real = super.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen(socket, response)
+            override fun onMessage(webSocket: WebSocket, text: String) = listener.onMessage(socket, text)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = listener.onMessage(socket, bytes)
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = listener.onClosing(socket, code, reason)
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.onClosed(socket, code, reason)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = listener.onFailure(socket, t, response)
+        })
+        socket = object : WebSocket by real {
+            override fun send(bytes: ByteString): Boolean {
+                // The first field of a SignalRequest is the offer.
+                if (bytes[0] == 0x0a.toByte() && --number == 0) {
+                    println("RADLINK an offer is lost")
+                    return true
+                }
+                return real.send(bytes)
+            }
+        }
+        return socket
+    }
+}
 
 /** Runs against a real voice server and LiveKit on the computer of the emulator. */
 @RunWith(AndroidJUnit4::class)
@@ -97,9 +131,18 @@ class AppTest {
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
     }
 
-    private inline fun <reified A : Activity> waitForScreen() = waitFor(A::class.java.simpleName) {
-        val a = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
-        a is A && a.hasWindowFocus()
+    /**
+     * Android 15 takes the focus away again for a moment while screens change, and then lets go of
+     * every key that is held. A real key repeats while it is held, a key of a test does not.
+     */
+    private inline fun <reified A : Activity> waitForScreen() {
+        var since = 0L
+        waitFor(A::class.java.simpleName) {
+            val a = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+            val now = SystemClock.uptimeMillis()
+            if (a !is A || !a.hasWindowFocus()) since = 0 else if (since == 0L) since = now
+            since != 0L && now - since > 700
+        }
     }
 
     private fun start() = context.startActivity(Intent(context, TalkActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -118,15 +161,19 @@ class AppTest {
     }
 
     /** Someone else in the group. */
-    private inner class Peer(name: String) : Control.Listener {
+    private inner class Peer(name: String, options: ConnectOptions = ConnectOptions(), wait: Boolean = true, http: OkHttpClient? = null) : Control.Listener {
         val link = newDevice(name)
+        var room: Act.JoinRoom? = null
         val control = Control(server, join(link.second).getOrThrow().token, post = { f -> onMainLater(f) }, listener = this)
-        val voice = onMain { Voice(context, { talk.room(it) }, { talk.microphone(it) }) }
+        val voice = onMain { Voice(context, { talk.room(it) }, { talk.microphone(it) }, options, http) }
         val talk: Talk = Talk(1, { control.send(it) }) {
             when (it) {
                 Act.OpenMicrophone -> voice.open()
                 Act.CloseMicrophone -> voice.close()
-                is Act.JoinRoom -> voice.join(it.group, it.url, it.token, it.speak)
+                is Act.JoinRoom -> {
+                    room = it
+                    voice.join(it.group, it.url, it.token, it.speak)
+                }
                 Act.LeaveRoom -> voice.leave()
                 is Act.Hear -> voice.hear(it.device)
                 else -> {}
@@ -136,7 +183,7 @@ class AppTest {
         init {
             peer = this
             onMain { control.start() }
-            waitFor("peer") { talk.state == State.Idle }
+            if (wait) waitFor("peer") { talk.state == State.Idle }
         }
 
         override fun connected() = talk.connected()
@@ -247,40 +294,53 @@ class AppTest {
         waitFor("end") { other.talk.state == State.Idle && recording() == 0 }
     }
 
-    /** Loudness of what the app plays within a second. */
+    /** Speech-like, because noise suppression removes a steady tone. */
+    private fun speech(other: Peer) {
+        var i = 0
+        other.voice.recording = { b ->
+            val s = b.duplicate().order(ByteOrder.nativeOrder()).apply { clear() }.asShortBuffer()
+            while (s.hasRemaining()) { s.put((9000 * sin(2 * PI * 600 * i / 48000.0) * (0.5 + 0.5 * sin(2 * PI * 4 * i / 48000.0))).toInt().toShort()); i++ }
+        }
+    }
+
+    /** Loudness of what the app plays: the loudest tenth of a second within two seconds. */
     private fun loudness(): Double {
+        var loudest = 0.0
         var sum = 0.0
         var n = 0
         val voice = onMain { RadioService.current!!.voice }
         voice.playing = { data ->
             val s = ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asShortBuffer()
-            while (s.hasRemaining()) { val v = s.get().toDouble(); sum += v * v; n++ }
+            while (s.hasRemaining()) {
+                val v = s.get().toDouble()
+                sum += v * v
+                n++
+            }
+            // The emulator plays 8000 samples a second, phones 48000.
+            if (n >= 800) {
+                loudest = maxOf(loudest, sqrt(sum / n))
+                sum = 0.0
+                n = 0
+            }
         }
-        Thread.sleep(1000)
+        Thread.sleep(2000)
         voice.playing = null
-        return if (n == 0) 0.0 else sqrt(sum / n)
+        return loudest
     }
 
     @Test
     fun only_the_holder_of_the_floor_is_heard() {
         ready("Post 3")
         val other = Peer("Dewi")
-        var i = 0
-        other.voice.recording = { b ->
-            val s = b.duplicate().order(ByteOrder.nativeOrder()).apply { clear() }.asShortBuffer()
-            // Speech-like: noise suppression removes a steady tone.
-            while (s.hasRemaining()) { s.put((9000 * sin(2 * PI * 600 * i / 48000.0) * (0.5 + 0.5 * sin(2 * PI * 4 * i / 48000.0))).toInt().toShort()); i++ }
-        }
+        speech(other)
         onMain { other.talk.press() }
         waitFor("the holder") { state() == State.Listening("Dewi") && other.talk.state == State.Speaking }
-        Thread.sleep(700)
         val heard = loudness()
         onMain { other.talk.letGo() }
         waitFor("end") { state() == State.Idle }
         Thread.sleep(500)
         // An app that has been tampered with: it sends without the floor.
         onMain { other.voice.open() }
-        Thread.sleep(700)
         val without = loudness()
         println("RADLINK heard $heard, without the floor $without")
         assertTrue("heard $heard", heard > 300)
@@ -302,6 +362,62 @@ class AppTest {
         shell("svc data enable")
         waitFor("connection", 60) { state() == State.Idle }
         assertEquals("a button held all the time does not speak", 0, recording())
+    }
+
+    @Test
+    fun asking_again_does_not_start_a_connection_from_the_beginning() {
+        // The app asks again every three seconds. A slow network needs longer than that.
+        val other = Peer("Dewi", wait = false)
+        waitFor("peer") {
+            other.room?.let { other.voice.join(it.group, it.url, it.token, it.speak) }
+            other.talk.state == State.Idle
+        }
+    }
+
+    @Test
+    fun a_lost_offer_does_not_silence_the_sender() {
+        ready("Post 3")
+        for (number in listOf(args.getString("offer")?.toInt()).filterNotNull().ifEmpty { listOf(1, 2) }) {
+            val other = Peer("Dewi $number", wait = false, http = LosesOffer(number))
+            waitFor("peer $number", 14) { other.talk.state == State.Idle }
+            speech(other)
+            onMain { other.talk.press() }
+            waitFor("the holder") { state() == State.Listening("Dewi $number") && other.talk.state == State.Speaking }
+            val heard = loudness()
+            println("RADLINK heard $heard after losing offer $number")
+            assertTrue("heard $heard after losing offer $number", heard > 300)
+            other.end()
+            waitFor("end") { state() == State.Idle }
+        }
+    }
+
+    @Test
+    fun changing_the_group_again_and_again_always_connects() {
+        val id = ready("Post 3")
+        val second = JSONObject(api("POST", "/api/groups", JSONObject().put("name", "Workshop"))).getString("id")
+        api("PUT", "/api/groups/$second/members/$id", JSONObject().put("may_speak", true))
+        waitFor("the second group") { RadioService.current!!.talk.groups.size == 2 }
+        repeat(6) {
+            val t = SystemClock.uptimeMillis()
+            onMain { RadioService.current!!.choose(if (it % 2 == 0) second else group) }
+            assertEquals(State.Connecting, onMain { state() })
+            waitFor("connection after change $it", 10) { state() == State.Idle }
+            println("RADLINK change of the group: ${SystemClock.uptimeMillis() - t} ms")
+        }
+        onMain { RadioService.current!!.ptt.set(Ptt.SCREEN, true) }
+        waitFor("permission to speak") { state() == State.Speaking }
+        onMain { RadioService.current!!.ptt.set(Ptt.SCREEN, false) }
+    }
+
+    @Test
+    fun the_app_does_not_claim_a_connection_when_the_voice_cannot_pass() {
+        // Only through a relay, and there is none: like a server whose voice ports are closed.
+        val nowhere = PeerConnection.RTCConfiguration(emptyList()).apply { iceTransportsType = PeerConnection.IceTransportsType.RELAY }
+        val other = Peer("Dewi", ConnectOptions(rtcConfig = nowhere), wait = false)
+        repeat(60) {
+            assertNotEquals(State.Idle, other.talk.state)
+            Thread.sleep(100)
+        }
     }
 
     @Test

@@ -20,6 +20,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -136,8 +137,14 @@ class RadioService : Service(), Control.Listener {
         )
         useButton(store.ptt)
 
-        val network = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-        (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerNetworkCallback(network, networks)
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= 24) {
+            // Only the network in use: mobile data that comes up next to Wi-Fi changes nothing.
+            connectivity.registerDefaultNetworkCallback(networks)
+        } else {
+            val any = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+            connectivity.registerNetworkCallback(any, networks)
+        }
 
         val token = store.token
         val server = store.server
@@ -252,6 +259,7 @@ class RadioService : Service(), Control.Listener {
         // Not on the main thread.
         override fun onAvailable(network: Network) {
             main.post {
+                if (network == this.network) return@post
                 val before = this.network
                 this.network = network
                 if (before != null || talk.state == State.Offline) control?.again()
@@ -259,7 +267,11 @@ class RadioService : Service(), Control.Listener {
         }
 
         override fun onLost(network: Network) {
-            main.post { if (this.network == network) control?.again() }
+            main.post {
+                if (this.network != network) return@post
+                this.network = null
+                control?.again()
+            }
         }
     }
 
