@@ -27,8 +27,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use radlink_audio::devices::Direction;
+use radlink_audio::devices::{Direction, Resolution};
 use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
+use radlink_audio::shared::Hub;
 use radlink_audio::stream::{CpalBackend, RecentAudio, StreamMetrics, StreamSession, StreamState};
 use radlink_bridge::{Bridge, BridgeEvent, Mode, Rule};
 use radlink_config::{BridgeMode, CompatStatus, GatewayConfig, InterlockConfig, PttMethod, RadioConfig, RemoteAccess};
@@ -48,6 +49,7 @@ mod auth;
 #[cfg(windows)]
 mod service;
 mod setup;
+mod sound;
 use audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
 use auth::{Action, Auth, Identity, Role};
 use setup::DataDir;
@@ -493,6 +495,16 @@ impl Core {
         let ptt = count(&|id| matches!(self.fleet.state(RadioId(id)), Some(PttState::Idle | PttState::Tx { .. })));
         let audio = count(&|id| self.audio_ready(id, now));
         let what = if self.capture { "capturing" } else { "with devices present (capture is off)" };
+        let unclear = |id| {
+            [Direction::Input, Direction::Output]
+                .iter()
+                .any(|d| matches!(self.tracker.state(id, *d), Some(SlotState::Ambiguous { .. })))
+        };
+        let hint = if count(&unclear) > 0 {
+            "; it is not clear which sound card belongs to which radio, run radlink-gateway --setup-audio"
+        } else {
+            ""
+        };
         let audit = match (&self.sink, self.audit_ok) {
             (None, _) => "not stored",
             (_, true) => "stored",
@@ -500,7 +512,10 @@ impl Core {
         };
         vec![
             ("ptt", Check { ok: ptt == n, detail: format!("{ptt} of {n} radios usable") }),
-            ("audio", Check { ok: !self.require_audio || audio == n, detail: format!("{audio} of {n} radios {what}") }),
+            (
+                "audio",
+                Check { ok: !self.require_audio || audio == n, detail: format!("{audio} of {n} radios {what}{hint}") },
+            ),
             ("audit", Check { ok: self.audit_ok, detail: audit.into() }),
             ("watchdog", self.watchdog_check(now)),
         ]
@@ -755,13 +770,8 @@ async fn audit_export(State(app): State<AppState>, headers: HeaderMap) -> ApiRes
         "mode": core.mode(&app.config), "records": records })))
 }
 
-fn resolution_json(
-    devs: &[radlink_audio::devices::DeviceInfo],
-    sel: &radlink_config::AudioSelector,
-    dir: radlink_audio::devices::Direction,
-) -> Value {
-    use radlink_audio::devices::{resolve, Resolution};
-    match resolve(devs, sel, dir) {
+fn resolution_json(r: Resolution) -> Value {
+    match r {
         Resolution::Found(d) => json!({ "status": "found", "device": d.name, "id": d.id }),
         Resolution::Ambiguous(v) => {
             json!({ "status": "ambiguous", "candidates": v.iter().map(|d| d.name.clone()).collect::<Vec<_>>() })
@@ -772,24 +782,26 @@ fn resolution_json(
 
 /// Audio devices visible to the system and the match result per radio. Does not open a stream.
 async fn audio_devices(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
-    use radlink_audio::devices::{list_devices, Direction};
+    use radlink_audio::devices::{list_devices, resolve_all};
     authorize(&app, &headers, Action::View)?;
     let devs = list_devices().map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("{e:?}")))?;
+    let slots: Vec<_> = app
+        .config
+        .radios
+        .iter()
+        .flat_map(|r| [(Direction::Input, &r.audio_in), (Direction::Output, &r.audio_out)])
+        .collect();
+    let mut found = resolve_all(&devs, &slots).into_iter().map(resolution_json);
     let radios: Vec<Value> = app
         .config
         .radios
         .iter()
-        .map(|r| {
-            json!({
-                "id": r.id, "name": r.name,
-                "audio_in": resolution_json(&devs, &r.audio_in, Direction::Input),
-                "audio_out": resolution_json(&devs, &r.audio_out, Direction::Output),
-            })
-        })
+        .map(|r| json!({ "id": r.id, "name": r.name, "audio_in": found.next(), "audio_out": found.next() }))
         .collect();
     let list: Vec<Value> = devs
         .iter()
         .map(|d| json!({ "id": d.id, "name": d.name, "input": d.supports_input, "output": d.supports_output, "card": d.card(),
+                          "bus": d.bus.name(), "path": d.path, "serial": d.serial, "digital": d.digital,
                           "sample_rate": d.default_sample_rate, "channels": d.default_channels }))
         .collect();
     Ok(Json(json!({ "devices": list, "radios": radios })))
@@ -1272,6 +1284,8 @@ fn check_bind(addr: SocketAddr, cfg: &GatewayConfig) -> Result<(), String> {
 /// because opening a device can block; it never holds the core lock while doing so.
 fn run_capture(app: AppState) {
     let mut sessions: HashMap<u8, StreamSession> = HashMap::new();
+    let hub = Hub::new(Box::new(CpalBackend));
+    let side = |radio| app.config.radios.iter().find(|r| r.id == radio).and_then(|r| r.audio_in.channel);
     loop {
         let (targets, sending) = {
             let core = lock(&app.core);
@@ -1286,7 +1300,7 @@ fn run_capture(app: AppState) {
         for (radio, device) in targets {
             let s = sessions
                 .entry(radio)
-                .or_insert_with(|| StreamSession::capture(Box::new(CpalBackend)).keep_recent(TONE_WINDOW));
+                .or_insert_with(|| StreamSession::capture(hub.tap(side(radio))).keep_recent(TONE_WINDOW));
             s.set_device(device.as_deref());
             s.poll(Instant::now());
             // What a radio picks up while it transmits is not a received signal.
@@ -1364,6 +1378,14 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
         } else {
             println!("The tokens exist already; nothing was changed.");
         }
+        return Ok(true);
+    }
+    if args.iter().any(|a| a == "--list-audio") {
+        sound::list()?;
+        return Ok(true);
+    }
+    if args.iter().any(|a| a == "--setup-audio") {
+        sound::setup(&paths(args).0)?;
         return Ok(true);
     }
     if args.iter().any(|a| a == "--hash-token") {
@@ -1601,12 +1623,11 @@ mod tests {
         radlink_audio::devices::DeviceInfo {
             id: name.into(),
             name: name.into(),
-            manufacturer: None,
-            address: None,
             supports_input: true,
             supports_output: true,
             default_sample_rate: Some(48_000),
             default_channels: Some(1),
+            ..Default::default()
         }
     }
 
@@ -1982,8 +2003,9 @@ mod tests {
     fn card_selectors(c: &mut GatewayConfig) {
         for r in &mut c.radios {
             let key = if r.id == 1 { "VHFCARD" } else { "UHFCARD" };
-            r.audio_in.name_contains = Some(key.into());
-            r.audio_out.name_contains = Some(key.into());
+            for s in [&mut r.audio_in, &mut r.audio_out] {
+                (s.auto, s.name_contains) = (false, Some(key.into()));
+            }
         }
     }
 

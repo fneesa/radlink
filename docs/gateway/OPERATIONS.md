@@ -1,18 +1,18 @@
 # Gateway Operations
 
-The gateway is still a simulation: it has no physical PTT adapter. This guide covers running the service itself. The Linux package has not been installed on a real machine yet; the Windows installer is tested in CI on Windows Server 2025 only.
+The gateway is still a simulation: it has no physical PTT adapter. This guide covers running the service itself. The Linux package has only been installed in a Debian 13 virtual machine; the Windows installer is tested in CI on Windows Server 2025 only.
 
 The commands below are for Linux. For Windows, see [Windows](#windows).
 
 ## Install
 
-Needs a 64-bit x86 system with systemd, glibc 2.36 or newer (Debian 12, Ubuntu 24.04), and `libasound2`.
+Needs a 64-bit x86 system with systemd, glibc 2.36 or newer (Debian 12, Ubuntu 24.04), and `libasound2`, which `install.sh` adds if it is missing. For Proxmox and for the choice of sound cards see [Installing](INSTALL.md).
 
 ```bash
 sha256sum -c radlink-linux-x86_64.tar.gz.sha256
 tar xzf radlink-linux-x86_64.tar.gz
 sudo ./radlink-linux-x86_64/install.sh
-sudoedit /etc/radlink/gateway.toml          # set the soundcard selectors
+sudo radlink-gateway --setup-audio --config /etc/radlink/gateway.toml   # choose the sound cards
 sudo systemctl enable --now radlink-gateway
 curl -s http://127.0.0.1:8100/readyz
 ```
@@ -51,7 +51,7 @@ sudo tar -C / -czpf radlink-backup.tar.gz etc/radlink var/lib/radlink   # contai
 sudo systemctl start radlink-gateway
 ```
 
-To restore, run `install.sh` on the new machine, stop the service, unpack the archive with `sudo tar -C / -xzpf radlink-backup.tar.gz`, run `sudo chown -R radlink:radlink /var/lib/radlink` and `sudo chgrp -R radlink /etc/radlink`, verify the audit log, and start the service. The soundcard selectors may differ on another machine.
+To restore, run `install.sh` on the new machine, stop the service, unpack the archive with `sudo tar -C / -xzpf radlink-backup.tar.gz`, run `sudo chown -R radlink:radlink /var/lib/radlink` and `sudo chgrp -R radlink /etc/radlink`, verify the audit log, and start the service. Another machine has other sound cards: run `--setup-audio` again.
 
 ## Recovery
 

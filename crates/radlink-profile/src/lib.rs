@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn conversion_never_enables_ptt_and_fits_a_valid_gateway_config() {
-        let sel = |n: &str| AudioSelector { by_path: None, usb_serial: None, name_contains: Some(n.into()) };
+        let sel = |n: &str| AudioSelector { name_contains: Some(n.into()), ..Default::default() };
         let mut p = base();
         p.compat_status = CompatStatus::Partial;
         p.evidence = Some("ev-1".into());

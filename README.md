@@ -77,7 +77,7 @@ echo "$RADLINK_OPERATOR_TOKEN"      # paste this into the dashboard
 cargo run -p radlink-gateway -- --config configs/gateway.example.toml
 ```
 
-TX stays refused until the soundcard selectors in the configuration match real devices.
+TX stays refused until every radio has a real sound card. `--list-audio` shows what is there; `--setup-audio` listens to all inputs and helps to assign them. Internal, USB and mixed cards work, and two radios can share one stereo card.
 
 **Programming web UI** (demo) → <http://127.0.0.1:8090>
 
@@ -85,7 +85,7 @@ TX stays refused until the soundcard selectors in the configuration match real d
 cargo run -p radlink-web -- --demo
 ```
 
-**Prebuilt files** are attached to each run on the [Actions](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml) page: `radlink-windows` with the installer `radlink-setup-x64.exe`, and `radlink-linux` with a systemd service. [Operations](docs/gateway/OPERATIONS.md) covers installing, updating and recovery on both.
+**Prebuilt files** are attached to each run on the [Actions](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml) page: `radlink-windows` with the installer `radlink-setup-x64.exe`, and `radlink-linux` with a systemd service. [Installing](docs/gateway/INSTALL.md) covers Windows, Linux and Proxmox (VM or container); [Operations](docs/gateway/OPERATIONS.md) covers updating and recovery.
 
 ## ⚙️ Configuration
 
@@ -105,8 +105,8 @@ name = "Radio VHF"
 band = "vhf"
 model = "SCOM FC10 PRO"
 max_tx_secs = 60
-audio_in  = { name_contains = "VHF-CARD" }
-audio_out = { name_contains = "VHF-CARD" }
+audio_in  = { auto = true }        # the only real sound card; --setup-audio if there are more
+audio_out = { auto = true }
 tones     = { ctcss = true, dcs = true }   # only what you know the radio supports
 ```
 
@@ -119,6 +119,8 @@ This is an excerpt; `[interlock]` and `[auth]` are also required.
 | `--audit-file <file>` | Audit log (default `audit/gateway-audit.jsonl`) |
 | `--data-dir <dir>` | Keep configuration, tokens and audit log in one folder; `--init` creates it with random tokens |
 | `--install-service` · `--uninstall-service` | Windows service; add `--start` to start it |
+| `--list-audio` | Show the sound cards and how to refer to them |
+| `--setup-audio` | Listen to the inputs, assign cards to radios and save the choice |
 | `--verify-audit <file>` | Check an audit log and exit |
 | `--hash-token` | Turn a token from standard input into a token file entry |
 
@@ -213,13 +215,15 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | USB detection, compatibility database | ✅ Built · tested with fake devices |
 | Gateway PTT, interlock, audit, access control | ✅ Built · simulated PTT only |
 | Audio capture, device loss | 🧪 Tested with virtual ALSA devices · no real soundcard |
+| Sound card detection and setup | 🧪 Internal, USB and equal cards, emulated in a VM · no real soundcard |
 | AutoTone (CTCSS/DCS) | 🧪 Tested with generated signals · no radio audio |
 | Audio playback | 🧪 Library only · the gateway never opens it |
 | Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
 | Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
 | Central audit archive (PostgreSQL) | 🧪 Tested in CI with PostgreSQL 17 · optional |
 | Automatic updates on Windows | 🧪 Signed releases, with a way back if one fails · tested in CI |
-| Linux service package | 🧪 Built · not installed on a real machine yet |
+| Linux service package | 🧪 Installed in a Debian 13 VM · not on a real machine yet |
+| Proxmox container script | 🧪 Dry run only · not on a real Proxmox host yet |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
 ## 🗺️ Roadmap

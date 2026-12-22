@@ -14,6 +14,7 @@ radlink-diag = { workspace = true }
 radlink-profile = { workspace = true }
 radlink-tone = { workspace = true }
 toml = "0.8"
+toml_edit = "0.22"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

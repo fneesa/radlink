@@ -75,8 +75,8 @@ jobs:
           d=radlink-linux-x86_64
           mkdir -p "dist/$d"
           cp target/release/radlink-gateway target/release/radlink-web packaging/linux/install.sh \
-            packaging/linux/radlink-gateway.service packaging/postgres/schema.sql configs/gateway.example.toml \
-            LICENSE NOTICE "dist/$d/"
+            packaging/linux/radlink-gateway.service packaging/proxmox/create-container.sh \
+            packaging/postgres/schema.sql configs/gateway.example.toml LICENSE NOTICE "dist/$d/"
           echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > "dist/$d/BUILD-INFO.txt"
           tar -C dist -czf "dist/$d.tar.gz" "$d"
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | "dist/$d/radlink-gateway" --hash-token

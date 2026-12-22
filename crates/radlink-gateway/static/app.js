@@ -94,5 +94,18 @@ const toneBody = () => ({ radio: Number($('tradio').value), tone: $('ttone').val
 $('tdetect').onclick = () => act('/api/tone/detect', { radio: toneBody().radio });
 $('tselect').onclick = () => act('/api/tone/select', toneBody());
 $('tconfirm').onclick = () => act('/api/tone/confirm', toneBody());
+$('cardscan').onclick = async () => {
+  const r = await api('/api/audio/devices');
+  const box = $('cards');
+  if (!r.ok) { box.replaceChildren(el('div', (r.data && r.data.error) || 'failed ' + r.status, 'err')); return; }
+  const text = (s) => s.status === 'found' ? s.device : s.status === 'ambiguous' ? 'not certain: ' + [...new Set(s.candidates)].join(' or ') : 'not found';
+  const kind = (d) => (d.input ? 'in' : '') + (d.input && d.output ? ' + ' : '') + (d.output ? 'out' : '');
+  // ALSA lists every card many times; one line per card and socket is enough.
+  const seen = new Set();
+  const real = r.data.devices.filter((d) => d.bus !== 'unknown' || !d.id.startsWith('alsa:')).filter((d) => { const k = d.name + '|' + (d.path || d.id); return !seen.has(k) && seen.add(k); });
+  box.replaceChildren(
+    ...(real.length ? real.map((d) => el('div', d.name.replace('\n', ' ') + ' · ' + d.bus + (d.digital ? ', digital' : '') + ' · ' + kind(d) + (d.path ? ' · ' + d.path : ''))) : [el('div', 'none')]),
+    ...r.data.radios.map((x) => el('div', x.name + ': in ' + text(x.audio_in) + ', out ' + text(x.audio_out), x.audio_in.status === 'found' && x.audio_out.status === 'found' ? 'ok' : 'err')));
+};
 $('estop').onclick = () => act('/api/tx/emergency-release', {});
 refresh(); loadConfig(); setInterval(refresh, 2000);

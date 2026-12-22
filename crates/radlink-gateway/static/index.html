@@ -20,6 +20,9 @@ button:disabled{opacity:.5}
 <div class="card"><h2>Health</h2><div id="health" class="muted"></div></div>
 <div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Name</th><th>Band</th><th>Model</th><th>Compatibility</th><th>Audio</th><th>PTT</th><th>Control (simulated)</th></tr></thead><tbody id="radios"></tbody></table>
  <p><button id="estop">Emergency release all</button></p></div>
+<div class="card"><h2>Sound cards</h2><div id="cards" class="muted">Not looked up yet.</div>
+ <p><button id="cardscan">Look for sound cards</button></p>
+ <div class="muted">To assign them, run <code>radlink-gateway --setup-audio</code> on the gateway computer. It listens to all inputs and suggests the right one.</div></div>
 <div class="card"><h2>AutoTone</h2><table><thead><tr><th>Radio</th><th>Status</th><th>Detected</th><th>Mapped</th><th>Set on the radio</th><th>Last note</th></tr></thead><tbody id="tones"></tbody></table>
  <p><select id="tradio"></select> <button id="tdetect">Detect from live audio</button>
  <input id="ttone" placeholder="88.5 or D023N" size="12"> <button id="tselect">Select</button> <button id="tconfirm">I have set it on the radio</button></p>
