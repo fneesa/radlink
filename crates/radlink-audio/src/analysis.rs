@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 /// dBFS floor for a zero signal (avoids -inf).
 pub const FLOOR_DBFS: f32 = -120.0;
 
-fn to_dbfs(linear: f32) -> f32 {
+pub fn to_dbfs(linear: f32) -> f32 {
     if linear <= 0.0 {
         FLOOR_DBFS
     } else {

@@ -42,6 +42,8 @@ pub enum StreamEvent {
 /// Interleaved samples, their format, and the device latency if the backend knows it.
 pub type CaptureFn = Box<dyn FnMut(&[f32], StreamFormat, Option<Duration>) + Send>;
 pub type PlaybackFn = Box<dyn FnMut(&mut [f32], StreamFormat, Option<Duration>) + Send>;
+/// Mono samples and their rate. Called where the samples arrive, so it must not wait.
+pub type ListenFn = Box<dyn FnMut(&[f32], u32) + Send>;
 pub type EventFn = Box<dyn FnMut(StreamEvent) + Send>;
 
 /// An open, running stream. Dropping the handle closes it.
@@ -115,9 +117,8 @@ struct Live {
 
 impl Live {
     fn remember(&mut self, samples: &[f32], f: StreamFormat, keep: Duration) {
-        let channels = f.channels.max(1) as usize;
         self.recent_rate = f.sample_rate;
-        self.recent.extend(samples.chunks_exact(channels).map(|c| c.iter().sum::<f32>() / channels as f32));
+        self.recent.extend(mix(samples, f));
         let max = (keep.as_secs_f64() * f.sample_rate as f64) as usize;
         let extra = self.recent.len().saturating_sub(max);
         self.recent.drain(..extra);
@@ -126,6 +127,12 @@ impl Live {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Interleaved samples to mono.
+fn mix(samples: &[f32], f: StreamFormat) -> impl Iterator<Item = f32> + '_ {
+    let channels = f.channels.max(1) as usize;
+    samples.chunks_exact(channels).map(move |c| c.iter().sum::<f32>() / channels as f32)
 }
 
 fn block_ms(samples: usize, f: StreamFormat) -> u32 {
@@ -152,6 +159,8 @@ pub struct StreamSession {
     kind: Kind,
     /// How much recent audio to keep; zero keeps none.
     keep: Duration,
+    /// Shared by the streams that are opened one after the other.
+    listener: Option<Arc<Mutex<ListenFn>>>,
     device: Option<String>,
     state: StreamState,
     open: Option<Opened>,
@@ -176,6 +185,7 @@ impl StreamSession {
             backend,
             kind,
             keep: Duration::ZERO,
+            listener: None,
             device: None,
             state: StreamState::Stopped,
             open: None,
@@ -191,6 +201,12 @@ impl StreamSession {
     /// Also keeps the newest `window` of captured audio for [`StreamSession::recent`].
     pub fn keep_recent(mut self, window: Duration) -> Self {
         self.keep = window;
+        self
+    }
+
+    /// Hands over all captured audio, mixed down to mono.
+    pub fn listen(mut self, f: ListenFn) -> Self {
+        self.listener = Some(Arc::new(Mutex::new(f)));
         self
     }
 
@@ -296,6 +312,7 @@ impl StreamSession {
         // Samples are missing since the last kept block.
         let gap = Arc::new(AtomicBool::new(false));
         let keep = self.keep;
+        let (listener, mut mono) = (self.listener.clone(), Vec::new());
         let (l, c) = (live.clone(), counters.clone());
         let event: EventFn = {
             let (l, c, gap, kind) = (live.clone(), counters.clone(), gap.clone(), self.kind);
@@ -314,6 +331,11 @@ impl StreamSession {
             Kind::Capture => self.backend.open_capture(
                 device,
                 Box::new(move |samples, format, latency| {
+                    if let Some(f) = &listener {
+                        mono.clear();
+                        mono.extend(mix(samples, format));
+                        lock(f)(&mono, format.sample_rate);
+                    }
                     let reading = analyze(samples);
                     c.clipped.fetch_add(reading.clipped as u64, Ordering::Relaxed);
                     // If a reader holds the lock, this block's level is skipped and the kept
@@ -856,5 +878,22 @@ mod tests {
         f.capture(&[0.1; 480]);
         s.poll(t);
         assert!(s.recent().is_none());
+    }
+
+    #[test]
+    fn a_listener_gets_everything_and_survives_a_reconnect() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (f, h) = (Fake::default(), heard.clone());
+        let listener = move |s: &[f32], rate: u32| h.lock().unwrap().push((s.to_vec(), rate));
+        let mut s = StreamSession::capture(Box::new(f.clone())).listen(Box::new(listener));
+        s.set_device(Some("a"));
+        let t = Instant::now();
+        s.poll(t);
+        f.capture(&[0.1, 0.2]);
+        f.emit(StreamEvent::Fatal("gone".into()));
+        s.poll(t);
+        s.poll(t + secs(2));
+        f.capture(&[0.3]);
+        assert_eq!(*heard.lock().unwrap(), [(vec![0.1, 0.2], 48_000), (vec![0.3], 48_000)]);
     }
 }

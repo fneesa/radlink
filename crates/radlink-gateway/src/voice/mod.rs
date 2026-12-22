@@ -2,6 +2,7 @@
 #![allow(dead_code)] // until the gateway uses it
 
 mod member;
+mod sound;
 
 use std::path::{Path, PathBuf};
 
