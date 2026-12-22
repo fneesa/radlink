@@ -39,6 +39,11 @@ async function refresh() {
   }
   const hb = $('health'); hb.replaceChildren(el('div', h.ready ? 'Ready (' + h.mode + ')' : 'NOT ready', h.ready ? 'ok' : 'err'));
   for (const [k, c] of Object.entries(h.subsystems)) hb.append(el('div', k + ': ' + c.detail, c.ok ? 'ok' : 'err'));
+  if (d.archive) {
+    const a = d.archive;
+    const t = a.error ? 'not available, records are kept locally: ' + a.error : a.synced_secs_ago === null ? 'connecting' : 'up to date ' + a.synced_secs_ago + ' s ago';
+    hb.append(el('div', 'central archive: ' + t + (a.gap ? ' · records are missing' : ''), a.ok ? 'ok' : 'err'));
+  }
   hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
   tones(await api('/api/tone'));
   events('incidents', await api('/api/incidents'));

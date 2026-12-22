@@ -2,3 +2,4 @@
 /logs
 /audit
 /configs/tokens
+/configs/database-url

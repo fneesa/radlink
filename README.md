@@ -216,6 +216,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Audio playback | 🧪 Library only · the gateway never opens it |
 | Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
 | Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
+| Central audit archive (PostgreSQL) | 🧪 Tested in CI with PostgreSQL 17 · optional |
 | Linux service package | 🧪 Built · not installed on a real machine yet |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
@@ -228,7 +229,8 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [ ] Audio playback to a radio
 - [ ] Profile export from Programming, first real radio protocol
 - [x] Windows installer and service
-- [ ] Several gateways under one central API with PostgreSQL
+- [x] Central audit archive in PostgreSQL for one or more gateways
+- [ ] Several gateways under one central API
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.
 

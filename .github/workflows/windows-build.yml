@@ -43,13 +43,23 @@ jobs:
   linux-test:
     runs-on: ubuntu-latest
     container: debian:12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    env:
+      RADLINK_TEST_DATABASE_URL: postgres://postgres:test@postgres/postgres
     steps:
-      - run: apt-get update && apt-get install -y ca-certificates curl git build-essential pkg-config libasound2-dev
+      - run: apt-get update && apt-get install -y ca-certificates curl git build-essential pkg-config libasound2-dev postgresql-client
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Twice: loading the schema again must be harmless.
+      - run: for i in 1 2; do psql "$RADLINK_TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f packaging/postgres/schema.sql; done
       # Includes the validation of configs/gateway.example.toml.
       - run: cargo test --locked --workspace --exclude radlink-desktop
       - run: cargo build --locked --release -p radlink-gateway -p radlink-web
@@ -59,7 +69,8 @@ jobs:
           d=radlink-linux-x86_64
           mkdir -p "dist/$d"
           cp target/release/radlink-gateway target/release/radlink-web packaging/linux/install.sh \
-            packaging/linux/radlink-gateway.service configs/gateway.example.toml LICENSE NOTICE "dist/$d/"
+            packaging/linux/radlink-gateway.service packaging/postgres/schema.sql configs/gateway.example.toml \
+            LICENSE NOTICE "dist/$d/"
           echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > "dist/$d/BUILD-INFO.txt"
           tar -C dist -czf "dist/$d.tar.gz" "$d"
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | "dist/$d/radlink-gateway" --hash-token
