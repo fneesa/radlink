@@ -16,11 +16,7 @@ pub struct DemoSource {
 
 impl DemoSource {
     pub fn new() -> Self {
-        Self {
-            started: Instant::now(),
-            cycle: Duration::from_secs(30),
-            present_for: Duration::from_secs(20),
-        }
+        Self { started: Instant::now(), cycle: Duration::from_secs(30), present_for: Duration::from_secs(20) }
     }
 }
 

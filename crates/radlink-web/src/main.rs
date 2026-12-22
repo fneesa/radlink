@@ -12,19 +12,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::{
-    Json, Router,
     extract::State,
-    http::{StatusCode, header},
+    http::{header, StatusCode},
     response::{
-        Html, IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
+        Html, IntoResponse, Response,
     },
     routing::get,
+    Json, Router,
 };
 use radlink_compat::CompatDb;
 use radlink_core::{JournalEntry, Service, Snapshot};
-use radlink_monitor::{MonitorEvent, demo::DemoSource, platform::PlatformSource, start};
-use tokio_stream::{Stream, StreamExt, wrappers::BroadcastStream};
+use radlink_monitor::{demo::DemoSource, platform::PlatformSource, start, MonitorEvent};
+use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
@@ -71,9 +71,7 @@ async fn api_export(State(app): State<AppState>) -> Response {
 
 /// SSE stream: every monitor event is sent as `monitor`. If a client falls behind,
 /// `resync` is sent so the client re-fetches `/api/state`.
-async fn api_events(
-    State(app): State<AppState>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn api_events(State(app): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let stream = BroadcastStream::new(app.service.subscribe()).filter_map(|msg| match msg {
         Ok(event) => Some(to_sse(&event)),
         Err(_lagged) => Some(Ok(Event::default().event("resync").data("lagged"))),
@@ -107,10 +105,7 @@ struct Args {
 fn parse_args(args: &[String]) -> Result<Args, Box<dyn Error>> {
     let demo = args.iter().any(|a| a == "--demo");
     let addr = match args.iter().position(|a| a == "--addr") {
-        Some(i) => args
-            .get(i + 1)
-            .ok_or("--addr requires a value, e.g. 127.0.0.1:8090")?
-            .parse()?,
+        Some(i) => args.get(i + 1).ok_or("--addr requires a value, e.g. 127.0.0.1:8090")?.parse()?,
         None => "127.0.0.1:8090".parse()?,
     };
     let log_dir = match args.iter().position(|a| a == "--log-dir") {
@@ -136,11 +131,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let service = Service::new(monitor, db, mode, Some(&cfg.log_dir))?;
 
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
-    println!(
-        "RADLINK web running at http://{} (mode: {mode}, log: {})",
-        cfg.addr,
-        cfg.log_dir.display()
-    );
+    println!("RADLINK web running at http://{} (mode: {mode}, log: {})", cfg.addr, cfg.log_dir.display());
 
     axum::serve(listener, router(service))
         .with_graceful_shutdown(async {
@@ -175,10 +166,7 @@ mod tests {
     }
 
     async fn get_json(service: Service, path: &str) -> serde_json::Value {
-        let resp = router(service)
-            .oneshot(Request::get(path).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
+        let resp = router(service).oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&body).unwrap()
@@ -205,10 +193,7 @@ mod tests {
 
     #[tokio::test]
     async fn index_page_is_served() {
-        let resp = router(service_with(true))
-            .oneshot(Request::get("/").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
+        let resp = router(service_with(true)).oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&body).contains("RADLINK"));

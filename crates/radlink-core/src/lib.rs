@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use radlink_compat::CompatDb;
-use radlink_diag::{FileJournal, redact_device, utc_now};
-use radlink_domain::{CableIdentification, DetectionReport, UsbDeviceInfo, evaluate};
+use radlink_diag::{redact_device, utc_now, FileJournal};
+use radlink_domain::{evaluate, CableIdentification, DetectionReport, UsbDeviceInfo};
 use radlink_monitor::{MonitorEvent, MonitorHandle};
 use serde::Serialize;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -73,10 +73,7 @@ impl Service {
             Some(dir) => Some(FileJournal::open(dir)?),
             None => None,
         };
-        let journal = Arc::new(Mutex::new(Journal {
-            entries: VecDeque::new(),
-            file,
-        }));
+        let journal = Arc::new(Mutex::new(Journal { entries: VecDeque::new(), file }));
         // The source's initial status exists before subscribing; record it so it is not lost from the journal.
         let initial = monitor.state();
         if initial.source_ok {
@@ -85,12 +82,7 @@ impl Service {
             record(&journal, "error", initial.source_message.clone());
         }
 
-        let service = Self {
-            monitor,
-            db: Arc::new(db),
-            mode,
-            journal,
-        };
+        let service = Self { monitor, db: Arc::new(db), mode, journal };
         service.spawn_journal_thread();
         Ok(service)
     }
@@ -118,11 +110,7 @@ impl Service {
     /// Current state: every stable device with its cable identification and step-by-step report.
     pub fn snapshot(&self) -> Snapshot {
         let state = self.monitor.state();
-        let devices = state
-            .devices
-            .into_iter()
-            .map(|device| self.view(device))
-            .collect();
+        let devices = state.devices.into_iter().map(|device| self.view(device)).collect();
         Snapshot {
             mode: self.mode,
             source_ok: state.source_ok,
@@ -151,11 +139,7 @@ impl Service {
             .map(|view| {
                 let device = redact_device(&view.device);
                 let report = evaluate(&device, &view.cable);
-                DeviceView {
-                    device,
-                    cable: view.cable,
-                    report,
-                }
+                DeviceView { device, cable: view.cable, report }
             })
             .collect();
         serde_json::to_string_pretty(&ExportReport {
@@ -169,11 +153,7 @@ impl Service {
     fn view(&self, device: UsbDeviceInfo) -> DeviceView {
         let cable = self.db.identify_cable(device.vid, device.pid);
         let report = evaluate(&device, &cable);
-        DeviceView {
-            device,
-            cable,
-            report,
-        }
+        DeviceView { device, cable, report }
     }
 }
 
@@ -186,11 +166,7 @@ fn describe(event: &MonitorEvent) -> (&'static str, String) {
 }
 
 fn record(journal: &Mutex<Journal>, level: &'static str, message: String) {
-    let entry = JournalEntry {
-        at: utc_now(),
-        level,
-        message,
-    };
+    let entry = JournalEntry { at: utc_now(), level, message };
     let mut j = lock(journal);
     if let Some(file) = &j.file {
         // A file write failure must not stop the in-memory journal.

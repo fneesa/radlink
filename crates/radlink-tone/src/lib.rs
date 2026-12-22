@@ -16,20 +16,18 @@ use serde::Serialize;
 
 /// Standard CTCSS tones in units of 0.1 Hz.
 pub const CTCSS_TABLE: &[u16] = &[
-    670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148,
-    1188, 1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738,
-    1773, 1799, 1835, 1862, 1899, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336,
-    2418, 2503, 2541,
+    670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273, 1318,
+    1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738, 1773, 1799, 1835, 1862, 1899, 1928, 1966, 1995,
+    2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541,
 ];
 
 /// DCS code (three octal digits, written as the decimal number of its digits, e.g. 023 -> 23).
 pub const DCS_TABLE: &[u16] = &[
-    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125,
-    131, 132, 134, 143, 145, 152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243,
-    244, 245, 246, 251, 252, 255, 261, 263, 265, 266, 271, 274, 306, 311, 315, 325, 331, 332,
-    343, 346, 351, 356, 364, 365, 371, 411, 412, 413, 423, 431, 432, 445, 446, 452, 454, 455,
-    462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632,
-    654, 662, 664, 703, 712, 723, 731, 732, 734, 743, 754,
+    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125, 131, 132, 134, 143, 145,
+    152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255, 261, 263, 265, 266,
+    271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371, 411, 412, 413, 423, 431, 432, 445, 446,
+    452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662,
+    664, 703, 712, 723, 731, 732, 734, 743, 754,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -37,8 +35,13 @@ pub const DCS_TABLE: &[u16] = &[
 pub enum Tone {
     None,
     /// Frequency in 0.1 Hz units (88.5 Hz = 885).
-    Ctcss { deci_hz: u16 },
-    Dcs { code: u16, inverted: bool },
+    Ctcss {
+        deci_hz: u16,
+    },
+    Dcs {
+        code: u16,
+        inverted: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,10 +92,7 @@ pub fn parse(input: &str) -> Result<Tone, ToneError> {
             return Err(bad());
         }
         let code: u16 = digits.parse().map_err(|_| bad())?;
-        return Ok(Tone::Dcs {
-            code,
-            inverted: dcs_text.as_bytes()[3] == b'i',
-        });
+        return Ok(Tone::Dcs { code, inverted: dcs_text.as_bytes()[3] == b'i' });
     }
 
     let num = lower.strip_suffix("hz").map(str::trim).unwrap_or(&lower);
@@ -128,10 +128,7 @@ pub fn normalize(tone: Tone) -> Result<Normalized, ToneError> {
             if CTCSS_TABLE.contains(&deci_hz) {
                 return Ok(Normalized { tone, note: None });
             }
-            let near = CTCSS_TABLE
-                .iter()
-                .copied()
-                .find(|t| t.abs_diff(deci_hz) <= 1);
+            let near = CTCSS_TABLE.iter().copied().find(|t| t.abs_diff(deci_hz) <= 1);
             match near {
                 Some(t) => Ok(Normalized {
                     tone: Tone::Ctcss { deci_hz: t },
@@ -153,10 +150,16 @@ pub fn normalize(tone: Tone) -> Result<Normalized, ToneError> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum SyncOutcome {
-    InSync { note: Option<String> },
-    OutOfSync { reason: String },
+    InSync {
+        note: Option<String>,
+    },
+    OutOfSync {
+        reason: String,
+    },
     /// One side could not be normalised; it is declared neither in sync nor out of sync.
-    Unverifiable { reason: String },
+    Unverifiable {
+        reason: String,
+    },
 }
 
 /// Mode A: compares the tones of two sides (e.g. TX of radio A vs RX of radio B) after normalisation.
@@ -176,9 +179,7 @@ pub fn sync_mode_a(a: Tone, b: Tone) -> SyncOutcome {
         };
         SyncOutcome::InSync { note }
     } else {
-        SyncOutcome::OutOfSync {
-            reason: format!("{} does not equal {}", na.tone, nb.tone),
-        }
+        SyncOutcome::OutOfSync { reason: format!("{} does not equal {}", na.tone, nb.tone) }
     }
 }
 

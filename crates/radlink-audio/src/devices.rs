@@ -133,7 +133,9 @@ mod tests {
 
     #[test]
     fn ambiguous_name_is_not_resolved_randomly() {
-        assert!(matches!(resolve(&fake(), &sel(Some("USB Audio"), None), Direction::Input), Resolution::Ambiguous(v) if v.len() == 2));
+        assert!(
+            matches!(resolve(&fake(), &sel(Some("USB Audio"), None), Direction::Input), Resolution::Ambiguous(v) if v.len() == 2)
+        );
     }
 
     #[test]

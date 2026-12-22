@@ -7,7 +7,7 @@
 //! Analog CTCSS/DCS only. This module must never be used for DMR parameters.
 
 use crate::detect::{CtcssDetection, DcsDetection, DetectConfidence};
-use crate::{Tone, normalize};
+use crate::{normalize, Tone};
 
 /// What the target radio can do with tones (from its verified profile).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +55,14 @@ pub enum SyncError {
 
 impl ToneSync {
     pub fn new(min_confidence: DetectConfidence) -> Self {
-        Self { min_confidence, detected: None, mapped: None, applied: None, status: ToneStatus::Idle, history: Vec::new() }
+        Self {
+            min_confidence,
+            detected: None,
+            mapped: None,
+            applied: None,
+            status: ToneStatus::Idle,
+            history: Vec::new(),
+        }
     }
 
     pub fn status(&self) -> ToneStatus {
@@ -208,7 +215,10 @@ mod tests {
     fn applied_only_after_operator_confirmation_of_the_mapped_tone() {
         let mut s = ToneSync::new(DetectConfidence::Medium);
         s.observe_ctcss(&ctcss(885, DetectConfidence::High));
-        assert_eq!(s.confirm_applied("op", Tone::Ctcss { deci_hz: 885 }), Err(SyncError::WrongState(ToneStatus::Detected)));
+        assert_eq!(
+            s.confirm_applied("op", Tone::Ctcss { deci_hz: 885 }),
+            Err(SyncError::WrongState(ToneStatus::Detected))
+        );
         s.map_to(BOTH).unwrap();
         assert_eq!(s.confirm_applied(" ", Tone::Ctcss { deci_hz: 885 }), Err(SyncError::OperatorRequired));
         assert_eq!(s.confirm_applied("op", Tone::Ctcss { deci_hz: 915 }), Err(SyncError::ToneMismatch));
@@ -242,7 +252,10 @@ mod tests {
         assert_eq!(s.status(), ToneStatus::LowConfidence);
         assert_eq!(s.detected_tone(), None);
         assert!(s.history().last().unwrap().note.contains("ambiguous"));
-        assert_eq!(s.manual_override("", Tone::Dcs { code: 23, inverted: false }, BOTH), Err(SyncError::OperatorRequired));
+        assert_eq!(
+            s.manual_override("", Tone::Dcs { code: 23, inverted: false }, BOTH),
+            Err(SyncError::OperatorRequired)
+        );
         s.manual_override("op", Tone::Dcs { code: 23, inverted: false }, BOTH).unwrap();
         assert_eq!(s.status(), ToneStatus::Mapped);
         assert_eq!(s.applied_tone(), None);

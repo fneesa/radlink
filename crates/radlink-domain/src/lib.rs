@@ -33,12 +33,22 @@ pub enum Confidence {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum StepStatus {
-    Done { detail: String },
-    Warning { detail: String },
-    Failed { detail: String },
-    Pending { detail: String },
+    Done {
+        detail: String,
+    },
+    Warning {
+        detail: String,
+    },
+    Failed {
+        detail: String,
+    },
+    Pending {
+        detail: String,
+    },
     /// This step is not available in the current release (e.g. radio identification, stage 2).
-    NotAvailable { detail: String },
+    NotAvailable {
+        detail: String,
+    },
 }
 
 /// Full evaluation result for one USB device.
@@ -61,97 +71,52 @@ pub enum CableIdentification {
     /// VID/PID is not in the database.
     Unknown,
     /// Only the chipset is recognised. The cable cannot be confirmed yet.
-    ChipsetOnly {
-        chipset_id: String,
-        chipset_name: String,
-        confidence: Confidence,
-    },
+    ChipsetOnly { chipset_id: String, chipset_name: String, confidence: Confidence },
     /// Cable recognised from a database entry that has evidence.
-    Identified {
-        cable_id: String,
-        cable_name: String,
-        confidence: Confidence,
-    },
+    Identified { cable_id: String, cable_name: String, confidence: Confidence },
 }
 
 /// Evaluates one device into a step-by-step report. Never sends bytes to the device.
 pub fn evaluate(device: &UsbDeviceInfo, cable: &CableIdentification) -> DetectionReport {
-    let usb = StepStatus::Done {
-        detail: format!("VID {:04X} PID {:04X}", device.vid, device.pid),
-    };
+    let usb = StepStatus::Done { detail: format!("VID {:04X} PID {:04X}", device.vid, device.pid) };
 
     let (driver, port) = match device.problem_code {
         Some(code) => (
-            StepStatus::Failed {
-                detail: format!("Driver problem (code {code}). Check the chipset driver."),
-            },
-            StepStatus::Pending {
-                detail: "Waiting for driver".into(),
-            },
+            StepStatus::Failed { detail: format!("Driver problem (code {code}). Check the chipset driver.") },
+            StepStatus::Pending { detail: "Waiting for driver".into() },
         ),
         None => {
-            let driver = StepStatus::Done {
-                detail: "No problem reported".into(),
-            };
+            let driver = StepStatus::Done { detail: "No problem reported".into() };
             let port = match &device.com_port {
-                Some(name) => StepStatus::Done {
-                    detail: format!("Port {name}"),
-                },
-                None => StepStatus::Warning {
-                    detail: "No COM port for this device".into(),
-                },
+                Some(name) => StepStatus::Done { detail: format!("Port {name}") },
+                None => StepStatus::Warning { detail: "No COM port for this device".into() },
             };
             (driver, port)
         }
     };
 
     let cable_step = if device.problem_code.is_some() {
-        StepStatus::Pending {
-            detail: "Waiting for driver".into(),
-        }
+        StepStatus::Pending { detail: "Waiting for driver".into() }
     } else {
         match cable {
-            CableIdentification::Unknown => StepStatus::Warning {
-                detail: "Cable not recognised".into(),
-            },
-            CableIdentification::ChipsetOnly {
-                chipset_name,
-                confidence,
-                ..
-            } => StepStatus::Warning {
+            CableIdentification::Unknown => StepStatus::Warning { detail: "Cable not recognised".into() },
+            CableIdentification::ChipsetOnly { chipset_name, confidence, .. } => StepStatus::Warning {
                 detail: format!(
                     "Possibly a {chipset_name} chipset (confidence {}). The cable cannot be confirmed yet.",
                     confidence_label(*confidence)
                 ),
             },
-            CableIdentification::Identified {
-                cable_name,
-                confidence,
-                ..
-            } => StepStatus::Done {
-                detail: format!(
-                    "Cable {cable_name} (confidence {})",
-                    confidence_label(*confidence)
-                ),
+            CableIdentification::Identified { cable_name, confidence, .. } => StepStatus::Done {
+                detail: format!("Cable {cable_name} (confidence {})", confidence_label(*confidence)),
             },
         }
     };
 
-    let radio = StepStatus::NotAvailable {
-        detail: "Radio identification not available yet (stage 2)".into(),
-    };
+    let radio = StepStatus::NotAvailable { detail: "Radio identification not available yet (stage 2)".into() };
 
     let summary = summarize(&usb, &driver, &port, &cable_step, cable);
 
-    DetectionReport {
-        instance_id: device.instance_id.clone(),
-        usb,
-        driver,
-        port,
-        cable: cable_step,
-        radio,
-        summary,
-    }
+    DetectionReport { instance_id: device.instance_id.clone(), usb, driver, port, cable: cable_step, radio, summary }
 }
 
 fn confidence_label(c: Confidence) -> &'static str {
@@ -234,12 +199,7 @@ mod tests {
     #[test]
     fn unknown_cable_is_reported_as_unknown() {
         let report = evaluate(&device(0xDEAD, 0xBEEF, Some("COM9"), None), &CableIdentification::Unknown);
-        assert_eq!(
-            report.cable,
-            StepStatus::Warning {
-                detail: "Cable not recognised".into()
-            }
-        );
+        assert_eq!(report.cable, StepStatus::Warning { detail: "Cable not recognised".into() });
     }
 
     #[test]

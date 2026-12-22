@@ -56,11 +56,7 @@ impl Mode {
         if !c.watchdog_enabled {
             return Err(SafetyError::WatchdogDisabled);
         }
-        let auth = c
-            .operator_confirmed
-            .as_deref()
-            .and_then(Authorization::new)
-            .ok_or(SafetyError::NoOperator)?;
+        let auth = c.operator_confirmed.as_deref().and_then(Authorization::new).ok_or(SafetyError::NoOperator)?;
         Ok(Self::ControlledBridge(auth))
     }
 }
@@ -117,8 +113,7 @@ impl Bridge {
         let mut out = Vec::new();
         if !rx_active {
             self.locked_out.remove(&radio);
-            let dests: Vec<RadioId> =
-                self.active.iter().filter(|(_, src)| **src == radio).map(|(d, _)| *d).collect();
+            let dests: Vec<RadioId> = self.active.iter().filter(|(_, src)| **src == radio).map(|(d, _)| *d).collect();
             for d in dests {
                 self.active.remove(&d);
                 fleet.release(d, now, ReleaseReason::Requested);
@@ -127,8 +122,7 @@ impl Bridge {
             return out;
         }
 
-        let targets: Vec<RadioId> =
-            self.rules.iter().filter(|r| r.enabled && r.from == radio).map(|r| r.to).collect();
+        let targets: Vec<RadioId> = self.rules.iter().filter(|r| r.enabled && r.from == radio).map(|r| r.to).collect();
         let Some(auth) = self.auth() else {
             out.push(BridgeEvent::Monitored { from: radio });
             return out;
@@ -156,12 +150,8 @@ impl Bridge {
 
     /// Called periodically after `fleet.tick`: a destination released by the watchdog locks out its source.
     pub fn sync<L: PttLine>(&mut self, fleet: &Fleet<L>) -> Vec<BridgeEvent> {
-        let dropped: Vec<(RadioId, RadioId)> = self
-            .active
-            .iter()
-            .filter(|(dest, _)| !fleet.is_tx(**dest))
-            .map(|(d, s)| (*d, *s))
-            .collect();
+        let dropped: Vec<(RadioId, RadioId)> =
+            self.active.iter().filter(|(dest, _)| !fleet.is_tx(**dest)).map(|(d, s)| (*d, *s)).collect();
         let mut out = Vec::new();
         for (dest, src) in dropped {
             self.active.remove(&dest);
@@ -301,6 +291,9 @@ mod tests {
         let (mut f, ..) = fleet();
         let mut br = Bridge::new(Mode::controlled(&safe()).unwrap(), Bridge::bidirectional(VHF, UHF));
         br.on_rx(&mut f, VHF, true, Instant::now());
-        assert!(f.audit().iter().any(|e| matches!(&e.event, radlink_ptt::AuditEvent::Asserted { operator } if operator == "op1")));
+        assert!(f
+            .audit()
+            .iter()
+            .any(|e| matches!(&e.event, radlink_ptt::AuditEvent::Asserted { operator } if operator == "op1")));
     }
 }

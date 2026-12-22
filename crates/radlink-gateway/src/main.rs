@@ -13,22 +13,21 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::{
-    Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
-};
-use radlink_bridge::{Bridge, BridgeEvent, Mode, Rule};
-use radlink_config::{BridgeMode, GatewayConfig, InterlockConfig, PttMethod};
-use radlink_ptt::{
-    Authorization, AuditEvent, Fleet, InterlockPolicy, PttController, PttState, RadioId, ReleaseReason,
-    mock::MockPtt,
+    Json, Router,
 };
 use radlink_audio::devices::Direction;
 use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
+use radlink_bridge::{Bridge, BridgeEvent, Mode, Rule};
+use radlink_config::{BridgeMode, GatewayConfig, InterlockConfig, PttMethod};
+use radlink_ptt::{
+    mock::MockPtt, AuditEvent, Authorization, Fleet, InterlockPolicy, PttController, PttState, RadioId, ReleaseReason,
+};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 mod audit_sink;
 use audit_sink::{AuditRecord, AuditSink, JsonlFileSink};
@@ -89,11 +88,8 @@ impl Core {
             BridgeMode::SimulatedBridge => Mode::SimulatedBridge,
             BridgeMode::ControlledBridge => unreachable!("refused above"),
         };
-        let rules = cfg
-            .bridges
-            .iter()
-            .map(|b| Rule { from: RadioId(b.from), to: RadioId(b.to), enabled: b.enabled })
-            .collect();
+        let rules =
+            cfg.bridges.iter().map(|b| Rule { from: RadioId(b.from), to: RadioId(b.to), enabled: b.enabled }).collect();
         let mut selectors = Vec::new();
         for r in &cfg.radios {
             selectors.push((r.id, Direction::Input, r.audio_in.clone()));
@@ -175,7 +171,11 @@ impl Core {
             .map(|e| AuditRecord { ts: self.ts(e.at), radio: Some(e.radio.0), event: event_text(&e.event) })
             .collect();
         let fleet_n = records.len();
-        records.extend(self.pending_audio.iter().map(|(at, t)| AuditRecord { ts: self.ts(*at), radio: None, event: t.clone() }));
+        records.extend(self.pending_audio.iter().map(|(at, t)| AuditRecord {
+            ts: self.ts(*at),
+            radio: None,
+            event: t.clone(),
+        }));
         if records.is_empty() && self.audit_ok {
             return;
         }
@@ -282,7 +282,8 @@ fn control_auth(app: &AppState, headers: &HeaderMap) -> Result<Authorization, Ap
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many control commands".into()));
     }
     let name = headers.get("x-operator").and_then(|v| v.to_str().ok()).unwrap_or("");
-    Authorization::new(name).ok_or(ApiError(StatusCode::BAD_REQUEST, "the X-Operator header is required for control commands".into()))
+    Authorization::new(name)
+        .ok_or(ApiError(StatusCode::BAD_REQUEST, "the X-Operator header is required for control commands".into()))
 }
 
 fn state_text(s: &PttState) -> String {
@@ -300,9 +301,11 @@ async fn healthz() -> &'static str {
 
 async fn readyz(State(app): State<AppState>) -> impl IntoResponse {
     let core = lock(&app.core);
-    let ready = app.config.radios.iter().all(|r| {
-        matches!(core.fleet.state(RadioId(r.id)), Some(PttState::Idle | PttState::Tx { .. }))
-    });
+    let ready = app
+        .config
+        .radios
+        .iter()
+        .all(|r| matches!(core.fleet.state(RadioId(r.id)), Some(PttState::Idle | PttState::Tx { .. })));
     let code = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     (code, Json(json!({ "ready": ready, "backend": "simulated" })))
 }
@@ -348,18 +351,24 @@ async fn audit(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     Ok(Json(Value::Array(rows)))
 }
 
-fn resolution_json(devs: &[radlink_audio::devices::DeviceInfo], sel: &radlink_config::AudioSelector, dir: radlink_audio::devices::Direction) -> Value {
-    use radlink_audio::devices::{Resolution, resolve};
+fn resolution_json(
+    devs: &[radlink_audio::devices::DeviceInfo],
+    sel: &radlink_config::AudioSelector,
+    dir: radlink_audio::devices::Direction,
+) -> Value {
+    use radlink_audio::devices::{resolve, Resolution};
     match resolve(devs, sel, dir) {
         Resolution::Found(d) => json!({ "status": "found", "device": d.name, "id": d.id }),
-        Resolution::Ambiguous(v) => json!({ "status": "ambiguous", "candidates": v.iter().map(|d| d.name.clone()).collect::<Vec<_>>() }),
+        Resolution::Ambiguous(v) => {
+            json!({ "status": "ambiguous", "candidates": v.iter().map(|d| d.name.clone()).collect::<Vec<_>>() })
+        }
         Resolution::NotFound => json!({ "status": "not_found" }),
     }
 }
 
 /// Audio devices visible to the system and the match result per radio. Does not open a stream.
 async fn audio_devices(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
-    use radlink_audio::devices::{Direction, list_devices};
+    use radlink_audio::devices::{list_devices, Direction};
     authorize(&app, &headers, Role::Operator)?;
     let devs = list_devices().map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, format!("{e:?}")))?;
     let radios: Vec<Value> = app
@@ -376,15 +385,19 @@ async fn audio_devices(State(app): State<AppState>, headers: HeaderMap) -> ApiRe
         .collect();
     let list: Vec<Value> = devs
         .iter()
-        .map(|d| json!({ "id": d.id, "name": d.name, "input": d.supports_input, "output": d.supports_output,
-                          "sample_rate": d.default_sample_rate, "channels": d.default_channels }))
+        .map(|d| {
+            json!({ "id": d.id, "name": d.name, "input": d.supports_input, "output": d.supports_output,
+                          "sample_rate": d.default_sample_rate, "channels": d.default_channels })
+        })
         .collect();
     Ok(Json(json!({ "devices": list, "radios": radios })))
 }
 
 async fn config_export(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     authorize(&app, &headers, Role::Admin)?;
-    Ok(Json(serde_json::to_value(&*app.config).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?))
+    Ok(Json(
+        serde_json::to_value(&*app.config).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+    ))
 }
 
 /// Things this build cannot run even though the config is valid.
@@ -440,7 +453,11 @@ struct MergeProfileReq {
 
 /// Dry run: adds a radio profile to the running configuration and returns the candidate TOML.
 /// Nothing is applied; the operator reviews the text, saves it as the config file and restarts.
-async fn config_merge_profile(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<MergeProfileReq>) -> ApiResult {
+async fn config_merge_profile(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<MergeProfileReq>,
+) -> ApiResult {
     authorize(&app, &headers, Role::Admin)?;
     if !lock(&app.limiter).allow(Instant::now()) {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many requests".into()));
@@ -448,12 +465,20 @@ async fn config_merge_profile(State(app): State<AppState>, headers: HeaderMap, J
     if req.profile.len() > 16 * 1024 {
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "profile is larger than 16 KiB".into()));
     }
-    let rejected = |issues: Vec<Value>| Json(json!({ "valid": false, "issues": issues, "candidate_toml": null, "applied": false }));
+    let rejected = |issues: Vec<Value>| {
+        Json(json!({ "valid": false, "issues": issues, "candidate_toml": null, "applied": false }))
+    };
     let profile = match radlink_profile::parse(&req.profile) {
         Ok(p) => p,
-        Err(radlink_profile::ProfileError::Parse(m)) => return Ok(rejected(vec![json!({ "path": "profile", "message": m })])),
+        Err(radlink_profile::ProfileError::Parse(m)) => {
+            return Ok(rejected(vec![json!({ "path": "profile", "message": m })]))
+        }
         Err(radlink_profile::ProfileError::Invalid(v)) => {
-            return Ok(rejected(v.into_iter().map(|i| json!({ "path": format!("profile.{}", i.field), "message": i.message })).collect()));
+            return Ok(rejected(
+                v.into_iter()
+                    .map(|i| json!({ "path": format!("profile.{}", i.field), "message": i.message }))
+                    .collect(),
+            ));
         }
     };
     let mut cfg = (*app.config).clone();
@@ -567,7 +592,8 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
     if let Some(first) = gateway_refusals(&cfg).into_iter().next() {
         return Err(first);
     }
-    let tokens = Tokens { admin: read_token(&cfg.auth.admin_token_env)?, operator: read_token(&cfg.auth.operator_token_env)? };
+    let tokens =
+        Tokens { admin: read_token(&cfg.auth.admin_token_env)?, operator: read_token(&cfg.auth.operator_token_env)? };
     let mut core = Core::from_config(&cfg)?;
     core.require_audio = true;
     Ok(AppState {
@@ -601,7 +627,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let core = app.core.clone();
     let audit_path = arg("--audit-file", "audit/gateway-audit.jsonl");
     lock(&core).sink = Some(Box::new(
-        JsonlFileSink::open(std::path::Path::new(&audit_path)).map_err(|e| format!("cannot open audit file {audit_path}: {e}"))?,
+        JsonlFileSink::open(std::path::Path::new(&audit_path))
+            .map_err(|e| format!("cannot open audit file {audit_path}: {e}"))?,
     ));
 
     // The PTT watchdog runs independently of HTTP requests.
@@ -667,7 +694,14 @@ mod tests {
         }
     }
 
-    async fn call(app: &AppState, method: &str, path: &str, token: Option<&str>, operator: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+    async fn call(
+        app: &AppState,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        operator: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let mut req = Request::builder().method(method).uri(path);
         if let Some(t) = token {
             req = req.header("authorization", format!("Bearer {t}"));
@@ -831,8 +865,14 @@ mod tests {
         let app = app_with(|_| {});
         let good = include_str!("../../../configs/gateway.example.toml");
         let body = |t: &str| Some(json!({ "toml": t }));
-        assert_eq!(call(&app, "POST", "/api/config/validate", Some(OPER), None, body(good)).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(call(&app, "POST", "/api/config/validate", None, None, body(good)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(&app, "POST", "/api/config/validate", Some(OPER), None, body(good)).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&app, "POST", "/api/config/validate", None, None, body(good)).await.0,
+            StatusCode::UNAUTHORIZED
+        );
         let (s, v) = call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(good)).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["valid"], true);
@@ -851,7 +891,10 @@ mod tests {
         // The running configuration is untouched.
         assert_eq!(lock(&app.core).fleet.state(RadioId(1)), Some(&PttState::Idle));
         let big = "x".repeat(70 * 1024);
-        assert_eq!(call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&big)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            call(&app, "POST", "/api/config/validate", Some(ADMIN), None, body(&big)).await.0,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
     }
 
     #[tokio::test]
@@ -877,11 +920,35 @@ mod tests {
         assert_eq!(app.config.radios.len(), 1);
         // Same band twice, bad profile and duplicate id are reported, not merged.
         let uhf = profile.replace("vhf", "uhf");
-        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": uhf, "id": 3, "audio_in": sel, "audio_out": sel }))).await;
+        let (_, v) = call(
+            &app,
+            "POST",
+            url,
+            Some(ADMIN),
+            None,
+            Some(json!({ "profile": uhf, "id": 3, "audio_in": sel, "audio_out": sel })),
+        )
+        .await;
         assert_eq!(v["valid"], false);
-        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": profile, "id": 2, "audio_in": sel, "audio_out": sel }))).await;
+        let (_, v) = call(
+            &app,
+            "POST",
+            url,
+            Some(ADMIN),
+            None,
+            Some(json!({ "profile": profile, "id": 2, "audio_in": sel, "audio_out": sel })),
+        )
+        .await;
         assert_eq!(v["valid"], false);
-        let (_, v) = call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": "garbage", "id": 1, "audio_in": sel, "audio_out": sel }))).await;
+        let (_, v) = call(
+            &app,
+            "POST",
+            url,
+            Some(ADMIN),
+            None,
+            Some(json!({ "profile": "garbage", "id": 1, "audio_in": sel, "audio_out": sel })),
+        )
+        .await;
         assert_eq!(v["valid"], false);
     }
 
@@ -908,7 +975,8 @@ mod tests {
     #[tokio::test]
     async fn simulated_bridge_forwards_and_reports_events() {
         let app = app_with(|c| c.bridge_mode = BridgeMode::SimulatedBridge);
-        let (s, v) = call(&app, "POST", "/api/sim/rx", Some(OPER), Some("a"), Some(json!({"radio": 1, "active": true}))).await;
+        let (s, v) =
+            call(&app, "POST", "/api/sim/rx", Some(OPER), Some("a"), Some(json!({"radio": 1, "active": true}))).await;
         assert_eq!(s, StatusCode::OK);
         assert!(v["events"][0].as_str().unwrap().contains("Forwarding"));
         let (_, st) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;

@@ -59,19 +59,13 @@ pub struct Debouncer {
 
 impl Debouncer {
     pub fn new(stable_for: Duration) -> Self {
-        Self {
-            stable_for,
-            arriving: HashMap::new(),
-            announced: BTreeMap::new(),
-            departing: HashMap::new(),
-        }
+        Self { stable_for, arriving: HashMap::new(), announced: BTreeMap::new(), departing: HashMap::new() }
     }
 
     /// Processes one snapshot. Returns the events that have become stable.
     pub fn observe(&mut self, now: Instant, present: &[UsbDeviceInfo]) -> Vec<MonitorEvent> {
         let mut events = Vec::new();
-        let present_ids: std::collections::HashSet<&str> =
-            present.iter().map(|d| d.instance_id.as_str()).collect();
+        let present_ids: std::collections::HashSet<&str> = present.iter().map(|d| d.instance_id.as_str()).collect();
 
         // 1. Devices that are present.
         for device in present {
@@ -98,9 +92,7 @@ impl Debouncer {
             if now.duration_since(first_seen) >= self.stable_for {
                 self.arriving.remove(&id);
                 self.announced.insert(id, device.clone());
-                events.push(MonitorEvent::Arrived {
-                    device: device.clone(),
-                });
+                events.push(MonitorEvent::Arrived { device: device.clone() });
             }
         }
 
@@ -108,12 +100,8 @@ impl Debouncer {
         self.arriving.retain(|id, _| present_ids.contains(id.as_str()));
 
         // 3. Devices that were announced and then vanished.
-        let missing: Vec<String> = self
-            .announced
-            .keys()
-            .filter(|id| !present_ids.contains(id.as_str()))
-            .cloned()
-            .collect();
+        let missing: Vec<String> =
+            self.announced.keys().filter(|id| !present_ids.contains(id.as_str())).cloned().collect();
         for id in missing {
             let first_missing = *self.departing.entry(id.clone()).or_insert(now);
             if now.duration_since(first_missing) >= self.stable_for {
@@ -213,18 +201,9 @@ impl<S: DeviceSource> Poller<S> {
 pub fn start<S: DeviceSource>(source: S, poll_every: Duration, stable_for: Duration) -> MonitorHandle {
     let (events, _) = broadcast::channel(256);
     let state = Arc::new(RwLock::new(MonitorState::default()));
-    let handle = MonitorHandle {
-        events: events.clone(),
-        state: state.clone(),
-    };
+    let handle = MonitorHandle { events: events.clone(), state: state.clone() };
 
-    let mut poller = Poller {
-        source,
-        debouncer: Debouncer::new(stable_for),
-        state,
-        events,
-        last_status: None,
-    };
+    let mut poller = Poller { source, debouncer: Debouncer::new(stable_for), state, events, last_status: None };
     poller.tick(Instant::now());
 
     std::thread::Builder::new()
@@ -319,11 +298,7 @@ mod tests {
                 Ok(self.0.clone())
             }
         }
-        let handle = start(
-            Fake(vec![dev("X", Some("COM7"))]),
-            Duration::from_millis(20),
-            Duration::from_millis(40),
-        );
+        let handle = start(Fake(vec![dev("X", Some("COM7"))]), Duration::from_millis(20), Duration::from_millis(40));
         let mut rx = handle.subscribe();
         let got = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(5);

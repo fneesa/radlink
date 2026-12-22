@@ -318,7 +318,8 @@ mod tests {
     }
 
     fn token() -> WriteToken {
-        WriteToken::from_confirmation(&UserConfirmation { device_label: "test radio".into(), backup_saved: true }).unwrap()
+        WriteToken::from_confirmation(&UserConfirmation { device_label: "test radio".into(), backup_saved: true })
+            .unwrap()
     }
 
     #[test]

@@ -54,8 +54,12 @@ impl AudioSelector {
 pub enum PttMethod {
     /// Not chosen/verified yet. This radio cannot TX.
     Unverified,
-    Serial { port: AudioSelectorOrPort },
-    Gpio { line: String },
+    Serial {
+        port: AudioSelectorOrPort,
+    },
+    Gpio {
+        line: String,
+    },
 }
 
 /// Control port identifier; deliberately a string so it is not an index number.
@@ -92,7 +96,9 @@ fn default_max_tx() -> u32 {
 pub enum InterlockConfig {
     Exclusive,
     /// Must contain a reference to the RF verification evidence.
-    Simultaneous { rf_evidence: String },
+    Simultaneous {
+        rf_evidence: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,12 +213,16 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         InterlockConfig::Exclusive => {}
         InterlockConfig::Simultaneous { rf_evidence } => {
             if rf_evidence.trim().is_empty() {
-                bad("interlock.rf_evidence".into(), "simultaneous TX needs a reference to RF verification evidence".into());
+                bad(
+                    "interlock.rf_evidence".into(),
+                    "simultaneous TX needs a reference to RF verification evidence".into(),
+                );
             }
             if cfg.antenna_mode == AntennaMode::Single {
                 bad(
                     "interlock".into(),
-                    "simultaneous TX is not allowed with a single antenna without combiner verification; use exclusive".into(),
+                    "simultaneous TX is not allowed with a single antenna without combiner verification; use exclusive"
+                        .into(),
                 );
             }
         }
@@ -232,7 +242,9 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         }
     }
 
-    for (k, name) in [("auth.admin_token_env", &cfg.auth.admin_token_env), ("auth.operator_token_env", &cfg.auth.operator_token_env)] {
+    for (k, name) in
+        [("auth.admin_token_env", &cfg.auth.admin_token_env), ("auth.operator_token_env", &cfg.auth.operator_token_env)]
+    {
         if name.trim().is_empty() {
             bad(k.into(), "environment variable name is empty".into());
         }

@@ -9,7 +9,7 @@
 //! - DCS bit rate is 134.4 bit/s; bit value 1 maps to a positive signal level. If the audio path
 //!   inverts the signal, the reported polarity (N/I) flips. See [`detect_dcs`].
 
-use crate::{CTCSS_TABLE, DCS_TABLE, Tone};
+use crate::{Tone, CTCSS_TABLE, DCS_TABLE};
 
 const DCS_BAUD: f64 = 134.4;
 const DCS_BITS: usize = 23;
@@ -142,16 +142,11 @@ pub fn detect_ctcss(samples: &[f32], sample_rate: u32) -> Result<Detection<Ctcss
     }
 
     // Hann window.
-    let w: Vec<f64> = (0..n)
-        .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / (n as f64 - 1.0)).cos())
-        .collect();
+    let w: Vec<f64> = (0..n).map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / (n as f64 - 1.0)).cos()).collect();
     let wsum: f64 = w.iter().sum();
     let xw: Vec<f64> = x.iter().zip(&w).map(|(a, b)| a * b).collect();
 
-    let powers: Vec<f64> = CTCSS_TABLE
-        .iter()
-        .map(|&t| goertzel_power(&xw, t as f64 / 10.0, fs))
-        .collect();
+    let powers: Vec<f64> = CTCSS_TABLE.iter().map(|&t| goertzel_power(&xw, t as f64 / 10.0, fs)).collect();
     let (best_i, &best_p) = powers
         .iter()
         .enumerate()
@@ -225,7 +220,11 @@ pub fn dcs_word(code: u16) -> Option<u32> {
 }
 
 fn bit_pattern(word: u32, inverted: bool) -> u32 {
-    if inverted { !word & 0x7F_FFFF } else { word }
+    if inverted {
+        !word & 0x7F_FFFF
+    } else {
+        word
+    }
 }
 
 fn rotate23(w: u32, k: usize) -> u32 {
@@ -306,15 +305,10 @@ pub fn detect_dcs(samples: &[f32], sample_rate: u32) -> Result<Detection<DcsDete
             }
         }
     }
-    let equivalent_codes: Vec<u16> = candidates
-        .iter()
-        .filter_map(|t| if let Tone::Dcs { code, .. } = t { Some(*code) } else { None })
-        .collect();
-    let runner_up = per_code
-        .iter()
-        .filter(|(c, _)| !equivalent_codes.contains(c))
-        .map(|(_, s)| s.abs())
-        .fold(0.0_f64, f64::max);
+    let equivalent_codes: Vec<u16> =
+        candidates.iter().filter_map(|t| if let Tone::Dcs { code, .. } = t { Some(*code) } else { None }).collect();
+    let runner_up =
+        per_code.iter().filter(|(c, _)| !equivalent_codes.contains(c)).map(|(_, s)| s.abs()).fold(0.0_f64, f64::max);
     let margin = (score - runner_up) as f32;
     let score = score as f32;
 
@@ -361,7 +355,15 @@ mod tests {
             .collect()
     }
 
-    fn dcs_signal(code: u16, inverted: bool, fs: u32, secs: f32, amp: f32, noise_amp: f32, start_bits: f32) -> Vec<f32> {
+    fn dcs_signal(
+        code: u16,
+        inverted: bool,
+        fs: u32,
+        secs: f32,
+        amp: f32,
+        noise_amp: f32,
+        start_bits: f32,
+    ) -> Vec<f32> {
         let word = bit_pattern(dcs_word(code).unwrap(), inverted);
         let n = (fs as f32 * secs) as usize;
         let mut noise = Noise(11);
@@ -465,11 +467,16 @@ mod tests {
 
     #[test]
     fn detects_dcs_normal_and_inverted_with_time_offsets() {
-        for &(code, inverted, offset) in &[(23u16, false, 0.0f32), (23, false, 5.3), (131, true, 11.7), (754, false, 19.9)] {
+        for &(code, inverted, offset) in
+            &[(23u16, false, 0.0f32), (23, false, 5.3), (131, true, 11.7), (754, false, 19.9)]
+        {
             let s = dcs_signal(code, inverted, 16_000, 1.5, 0.2, 0.1, offset);
             match detect_dcs(&s, 16_000).unwrap() {
                 Detection::Found(d) => {
-                    assert!(d.candidates.contains(&Tone::Dcs { code, inverted }), "{code:03} inv={inverted} off={offset}: {d:?}");
+                    assert!(
+                        d.candidates.contains(&Tone::Dcs { code, inverted }),
+                        "{code:03} inv={inverted} off={offset}: {d:?}"
+                    );
                     assert!(d.confidence >= DetectConfidence::Medium, "{d:?}");
                 }
                 other => panic!("{code:03}: {other:?}"),

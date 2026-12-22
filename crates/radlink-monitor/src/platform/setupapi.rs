@@ -6,14 +6,14 @@
 use std::mem::size_of;
 
 use radlink_domain::UsbDeviceInfo;
+use windows::core::w;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CONFIGRET, CM_DEVNODE_STATUS_FLAGS, CM_PROB, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SP_DEVINFO_DATA,
-    SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
-    SETUP_DI_REGISTRY_PROPERTY, CM_Get_DevNode_Status,
+    CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+    SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, CM_DEVNODE_STATUS_FLAGS, CM_PROB, CONFIGRET,
+    DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME,
+    SP_DEVINFO_DATA,
 };
 use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
-use windows::core::w;
 
 use super::{parse_com_port, parse_serial, parse_vid_pid};
 use crate::SourceError;
@@ -40,10 +40,7 @@ pub fn enumerate_usb() -> Result<Vec<UsbDeviceInfo>, SourceError> {
     let mut devices = Vec::new();
     let mut index: u32 = 0;
     loop {
-        let mut data = SP_DEVINFO_DATA {
-            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
+        let mut data = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
         match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut data) } {
             Ok(()) => {}
             Err(e) if e.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
@@ -95,9 +92,8 @@ fn property_string(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA, prop: SETUP_DI_R
     let mut reg_type = 0u32;
     let mut required = 0u32;
     // The first call only determines the buffer size.
-    let _ = unsafe {
-        SetupDiGetDeviceRegistryPropertyW(set.0, data, prop, Some(&mut reg_type), None, Some(&mut required))
-    };
+    let _ =
+        unsafe { SetupDiGetDeviceRegistryPropertyW(set.0, data, prop, Some(&mut reg_type), None, Some(&mut required)) };
     if required == 0 {
         return None;
     }
@@ -115,10 +111,7 @@ fn property_string(set: &DeviceInfoSet, data: &SP_DEVINFO_DATA, prop: SETUP_DI_R
         .ok()?;
     }
 
-    let units: Vec<u16> = buf
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
+    let units: Vec<u16> = buf.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
     let text = utf16_until_nul(&units);
     (!text.is_empty()).then_some(text)
 }
