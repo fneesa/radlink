@@ -120,7 +120,12 @@ Start-Sleep 2
 Publish $Next '0.1.9999998' $otherPrivate
 Check ((UpdateFrom $public) -match 'not signed' -and (Version) -eq $first) 'an update signed by someone else is refused'
 Publish $Next '0.1.9999998' $private
-Add-Content "$feed\download\v0.1.9999998\radlink-setup-x64.exe" 'x'
+$f = [IO.File]::Open("$feed\download\v0.1.9999998\radlink-setup-x64.exe", 'Open', 'ReadWrite')
+$f.Position = 1000000
+$b = $f.ReadByte()
+$f.Position = 1000000
+$f.WriteByte($b -bxor 1)
+$f.Close()
 Check ((UpdateFrom $public) -match 'not the signed one' -and (Version) -eq $first) 'a changed installer is refused'
 Publish $Next '0.1.9999998' $private
 
