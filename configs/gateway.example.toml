@@ -1,6 +1,7 @@
 # Example gateway configuration. Conservative: everything UNVERIFIED, monitor only, exclusive TX.
 # Contains no frequencies, pinouts, or secrets. Fill in the audio selectors to match real devices.
 
+gateway_id   = "gateway-01"      # written to every audit record
 antenna_mode = "dual_external"   # default; "single" only with a verified combiner
 bridge_mode  = "monitor_only"    # monitor_only | simulated_bridge | controlled_bridge
 
@@ -10,6 +11,16 @@ mode = "exclusive"
 [auth]
 admin_token_env    = "RADLINK_ADMIN_TOKEN"
 operator_token_env = "RADLINK_OPERATOR_TOKEN"
+# Named credentials that can be rotated or revoked without a restart. One per line:
+#   <admin|operator> <name> <hash from `radlink-gateway --hash-token`>
+# tokens_file = "configs/tokens"
+
+[network]
+remote_access = "disabled"       # "behind_tls_proxy" allows a non-local --addr; the gateway has no TLS itself
+
+[audio]
+capture = false                  # true: open capture streams, show levels, and require them for TX
+                                 # (also needed for AutoTone detection)
 
 [[radios]]
 id = 1
@@ -21,6 +32,10 @@ max_tx_secs = 60
 name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
 [radios.audio_out]
 name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
+# Tones you KNOW this radio can be set to. Without it AutoTone only reports what it hears.
+# [radios.tones]
+# ctcss = true
+# dcs = true
 
 [[radios]]
 id = 2

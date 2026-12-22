@@ -1,6 +1,6 @@
 # 03 — Rust Trait Contracts (Design)
 
-Interface sketches for the Device Monitor, Port Manager, Cable Identification, Protocol Adapter, and Radio Core. This is **not production code**; its purpose is to set responsibility boundaries and safety rules before implementation. (Status 2026-12: `radlink-adapters` implements a different, guard-focused subset: `ProbeChannel`, `Guarded`, `WriteToken`. See that crate for the real contract.)
+Interface sketches for the Device Monitor, Port Manager, Cable Identification, Protocol Adapter, and Radio Core. This is **not production code**; its purpose is to set responsibility boundaries and safety rules before implementation. (Status 2026-12: `radlink-adapters` implements a different, guard-focused subset: `ProbeChannel`, `Guarded`, `WriteToken`, `BackupArtifact`. See that crate for the real contract.)
 
 Principles that apply to every trait:
 - Every I/O operation takes a `timeout` and returns a structured error (an `enum`, not a `String`).

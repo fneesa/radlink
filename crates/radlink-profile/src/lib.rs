@@ -6,7 +6,7 @@
 //! Converting a profile never selects a PTT method, so the radio stays unable to transmit.
 
 use radlink_config::{AudioSelector, Band, CompatStatus, PttMethod, RadioConfig};
-use radlink_tone::{Tone, normalize};
+use radlink_tone::{normalize, Tone};
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -65,7 +65,7 @@ impl RadioProfile {
         if self.model.trim().is_empty() {
             bad("model", "must not be empty");
         }
-        if self.compat_status >= CompatStatus::Partial && self.evidence.as_deref().map_or(true, |e| e.trim().is_empty()) {
+        if self.compat_status >= CompatStatus::Partial && self.evidence.as_deref().is_none_or(|e| e.trim().is_empty()) {
             bad("evidence", "required when compat_status is partial or supported");
         }
         for (field, tone) in [("rx_tone", self.rx_tone), ("tx_tone", self.tx_tone)] {
@@ -77,7 +77,7 @@ impl RadioProfile {
             }
         }
         let has_tone = self.rx_tone != Tone::None || self.tx_tone != Tone::None;
-        if has_tone && self.tone_confirmed_by.as_deref().map_or(true, |o| o.trim().is_empty()) {
+        if has_tone && self.tone_confirmed_by.as_deref().is_none_or(|o| o.trim().is_empty()) {
             bad("tone_confirmed_by", "tones need an operator confirmation");
         }
         v
@@ -95,6 +95,7 @@ impl RadioProfile {
             audio_out,
             ptt: PttMethod::Unverified,
             max_tx_secs: 60,
+            tones: Default::default(),
         }
     }
 }
@@ -106,7 +107,11 @@ pub fn to_toml(p: &RadioProfile) -> Result<String, String> {
 pub fn parse(text: &str) -> Result<RadioProfile, ProfileError> {
     let p: RadioProfile = toml::from_str(text).map_err(|e| ProfileError::Parse(e.to_string()))?;
     let issues = p.validate();
-    if issues.is_empty() { Ok(p) } else { Err(ProfileError::Invalid(issues)) }
+    if issues.is_empty() {
+        Ok(p)
+    } else {
+        Err(ProfileError::Invalid(issues))
+    }
 }
 
 #[cfg(test)]

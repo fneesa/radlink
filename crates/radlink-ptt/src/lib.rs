@@ -22,9 +22,27 @@ pub enum PttError {
     Io(String),
 }
 
+/// What really sits behind a [`PttLine`]. Shown to the user so a simulation is never mistaken for hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Simulated,
+    Hardware,
+}
+
 /// A physical PTT line (or mock). `set(false)` must always be safe to call.
 pub trait PttLine: Send {
     fn set(&mut self, on: bool) -> Result<(), PttError>;
+    /// Every implementation must state explicitly what it is; there is no default.
+    fn backend(&self) -> Backend;
+}
+
+impl<T: PttLine + ?Sized> PttLine for Box<T> {
+    fn set(&mut self, on: bool) -> Result<(), PttError> {
+        (**self).set(on)
+    }
+    fn backend(&self) -> Backend {
+        (**self).backend()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,10 +86,14 @@ pub enum DenyReason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
-    Asserted { operator: String },
+    Asserted {
+        operator: String,
+    },
     Released(ReleaseReason),
     Denied(DenyReason),
     Fault(String),
+    /// A fault or disconnect was cleared after the line confirmed a release.
+    Recovered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,17 +108,20 @@ pub struct PttController<L: PttLine> {
     line: L,
     state: PttState,
     max_tx: Duration,
+    /// A release failed and no later release succeeded: the radio may still be transmitting.
+    release_unconfirmed: bool,
 }
 
 impl<L: PttLine> PttController<L> {
     /// Creates the controller and makes sure PTT is released. If releasing fails, the state is `Fault`.
     pub fn new(id: RadioId, mut line: L, max_tx: Duration) -> Self {
-        let state = match line.set(false) {
-            Ok(()) => PttState::Idle,
-            Err(PttError::Disconnected) => PttState::Disconnected,
-            Err(e) => PttState::Fault(format!("failed to release at startup: {e:?}")),
+        let (state, release_unconfirmed) = match line.set(false) {
+            Ok(()) => (PttState::Idle, false),
+            // An absent line was never keyed by us.
+            Err(PttError::Disconnected) => (PttState::Disconnected, false),
+            Err(e) => (PttState::Fault(format!("failed to release at startup: {e:?}")), true),
         };
-        Self { id, line, state, max_tx }
+        Self { id, line, state, max_tx, release_unconfirmed }
     }
 
     pub fn id(&self) -> RadioId {
@@ -107,6 +132,10 @@ impl<L: PttLine> PttController<L> {
     }
     pub fn is_tx(&self) -> bool {
         matches!(self.state, PttState::Tx { .. })
+    }
+    /// True while transmitting, or while a failed release leaves the real state unknown.
+    pub fn may_be_keyed(&self) -> bool {
+        self.is_tx() || self.release_unconfirmed
     }
 
     fn assert_ptt(&mut self, now: Instant) -> Result<(), AuditEvent> {
@@ -120,7 +149,7 @@ impl<L: PttLine> PttController<L> {
             }
             Err(e) => {
                 // Failed midway: try to release, mark a fault.
-                let _ = self.line.set(false);
+                self.release_unconfirmed = self.line.set(false).is_err();
                 let msg = format!("failed to assert: {e:?}");
                 self.state = PttState::Fault(msg.clone());
                 Err(AuditEvent::Fault(msg))
@@ -130,18 +159,24 @@ impl<L: PttLine> PttController<L> {
 
     /// Releases PTT. Always tries to write `false`, whatever the state.
     fn release_ptt(&mut self) -> Result<(), AuditEvent> {
+        let was_keyed = self.may_be_keyed();
         match self.line.set(false) {
             Ok(()) => {
-                if matches!(self.state, PttState::Tx { .. }) {
+                self.release_unconfirmed = false;
+                if self.is_tx() {
                     self.state = PttState::Idle;
                 }
                 Ok(())
             }
             Err(PttError::Disconnected) => {
-                self.state = PttState::Disconnected;
+                self.release_unconfirmed = was_keyed;
+                if !matches!(self.state, PttState::Fault(_)) {
+                    self.state = PttState::Disconnected;
+                }
                 Err(AuditEvent::Fault("disconnected while releasing PTT".into()))
             }
             Err(e) => {
+                self.release_unconfirmed = true;
                 let msg = format!("PTT may be stuck, failed to release: {e:?}");
                 self.state = PttState::Fault(msg.clone());
                 Err(AuditEvent::Fault(msg))
@@ -149,9 +184,13 @@ impl<L: PttLine> PttController<L> {
         }
     }
 
-    /// Recovers from Fault/Disconnected only if the release succeeds.
-    pub fn recover(&mut self) -> bool {
+    /// Recovers from Fault/Disconnected only if the release succeeds. Refused during TX.
+    fn recover(&mut self) -> bool {
+        if self.is_tx() {
+            return false;
+        }
         if self.line.set(false).is_ok() {
+            self.release_unconfirmed = false;
             self.state = PttState::Idle;
             true
         } else {
@@ -211,6 +250,18 @@ impl<L: PttLine> Fleet<L> {
         self.radios.iter().find(|r| r.id == id).map(|r| &r.state)
     }
 
+    pub fn backend(&self, id: RadioId) -> Option<Backend> {
+        self.radios.iter().find(|r| r.id == id).map(|r| r.line.backend())
+    }
+
+    /// Drops the oldest audit entries so at most `keep` remain. Returns how many were dropped.
+    /// The caller must persist entries first if they matter.
+    pub fn trim_audit(&mut self, keep: usize) -> usize {
+        let n = self.audit.len().saturating_sub(keep);
+        self.audit.drain(..n);
+        n
+    }
+
     pub fn is_tx(&self, id: RadioId) -> bool {
         self.radios.iter().any(|r| r.id == id && r.is_tx())
     }
@@ -225,7 +276,7 @@ impl<L: PttLine> Fleet<L> {
             return Err(DenyReason::UnknownRadio);
         }
         if matches!(self.policy, InterlockPolicy::Exclusive) {
-            if let Some(other) = self.radios.iter().find(|r| r.id != id && r.is_tx()).map(|r| r.id) {
+            if let Some(other) = self.radios.iter().find(|r| r.id != id && r.may_be_keyed()).map(|r| r.id) {
                 let deny = DenyReason::Interlock(other);
                 self.log(id, now, AuditEvent::Denied(deny.clone()));
                 return Err(deny);
@@ -262,7 +313,7 @@ impl<L: PttLine> Fleet<L> {
         }
     }
 
-    /// Watchdog: releases radios that TX beyond the time limit.
+    /// Watchdog: releases radios that TX beyond the time limit, and keeps retrying releases that failed.
     pub fn tick(&mut self, now: Instant) {
         let expired: Vec<RadioId> = self
             .radios
@@ -273,6 +324,17 @@ impl<L: PttLine> Fleet<L> {
         for id in expired {
             self.release(id, now, ReleaseReason::Timeout);
         }
+        // A retry that fails again is not logged: the original fault already is.
+        let mut confirmed = Vec::new();
+        for r in self.radios.iter_mut().filter(|r| r.release_unconfirmed) {
+            if r.line.set(false).is_ok() {
+                r.release_unconfirmed = false;
+                confirmed.push(r.id);
+            }
+        }
+        for id in confirmed {
+            self.log(id, now, AuditEvent::Released(ReleaseReason::Fault));
+        }
     }
 
     pub fn emergency_release_all(&mut self, now: Instant) {
@@ -282,19 +344,36 @@ impl<L: PttLine> Fleet<L> {
         }
     }
 
-    /// Called when the adapter reports the device disconnected.
+    /// Called when the adapter reports the device disconnected. A failed release is recorded as a
+    /// fault, never as a release, and an existing fault is not hidden.
     pub fn on_disconnect(&mut self, id: RadioId, now: Instant) {
-        if let Some(r) = self.radios.iter_mut().find(|r| r.id == id) {
-            let _ = r.line.set(false);
+        let Some(r) = self.radios.iter_mut().find(|r| r.id == id) else { return };
+        let event = match r.release_ptt() {
+            Ok(()) => AuditEvent::Released(ReleaseReason::Disconnected),
+            Err(fault) => fault,
+        };
+        if !matches!(r.state, PttState::Fault(_)) {
             r.state = PttState::Disconnected;
         }
-        self.log(id, now, AuditEvent::Released(ReleaseReason::Disconnected));
+        self.log(id, now, event);
+    }
+
+    /// The device is back: returns a `Disconnected` radio to Idle if its line releases successfully.
+    /// A `Fault` is left alone; only [`Fleet::recover`] (an operator decision) clears it.
+    pub fn reconnect(&mut self, id: RadioId, now: Instant) -> bool {
+        matches!(self.state(id), Some(PttState::Disconnected)) && self.recover(id, now)
     }
 
     /// Returns a Disconnected/Fault radio to Idle, only if its line releases successfully.
-    /// Does not assert PTT.
-    pub fn recover(&mut self, id: RadioId) -> bool {
-        self.radios.iter_mut().find(|r| r.id == id).map_or(false, |r| r.recover())
+    /// Never asserts PTT and never interrupts an active TX.
+    pub fn recover(&mut self, id: RadioId, now: Instant) -> bool {
+        let Some(r) = self.radios.iter_mut().find(|r| r.id == id) else { return false };
+        let was_idle = matches!(r.state, PttState::Idle);
+        let ok = r.recover();
+        if ok && !was_idle {
+            self.log(id, now, AuditEvent::Recovered);
+        }
+        ok
     }
 
     pub fn shutdown(&mut self, now: Instant) {
@@ -332,6 +411,9 @@ pub mod mock {
             }
             self.history.lock().unwrap().push(on);
             Ok(())
+        }
+        fn backend(&self) -> Backend {
+            Backend::Simulated
         }
     }
 }
@@ -454,5 +536,102 @@ mod tests {
         let (mut f, _a, _b) = fleet();
         assert_eq!(f.request_tx(RadioId(9), Instant::now(), &auth()), Err(DenyReason::UnknownRadio));
         assert!(f.audit().iter().any(|e| e.event == AuditEvent::Denied(DenyReason::UnknownRadio)));
+    }
+
+    #[test]
+    fn stuck_radio_blocks_other_radios_under_exclusive_interlock() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Io("stuck".into())));
+        f.release(VHF, t, ReleaseReason::Requested);
+        assert_eq!(f.request_tx(UHF, t, &auth()), Err(DenyReason::Interlock(VHF)), "VHF may still be transmitting");
+    }
+
+    #[test]
+    fn watchdog_keeps_retrying_a_failed_release_but_stays_in_fault() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Io("stuck".into())));
+        f.release(VHF, t, ReleaseReason::Requested);
+        let before = f.audit().len();
+        f.tick(t + Duration::from_secs(1));
+        assert_eq!(f.audit().len(), before, "failed retries must not flood the audit");
+        a.fail_with(None);
+        f.tick(t + Duration::from_secs(2));
+        assert_eq!(a.last(), Some(false));
+        assert_eq!(f.audit().last().unwrap().event, AuditEvent::Released(ReleaseReason::Fault));
+        assert!(matches!(f.state(VHF), Some(PttState::Fault(_))), "an operator must clear the fault");
+        f.request_tx(UHF, t, &auth()).expect("the line is confirmed released");
+    }
+
+    #[test]
+    fn disconnect_with_failed_release_is_a_fault_not_a_release() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Io("stuck".into())));
+        f.on_disconnect(VHF, t);
+        assert!(matches!(f.state(VHF), Some(PttState::Fault(_))));
+        assert!(!f.audit().iter().any(|e| matches!(e.event, AuditEvent::Released(_))));
+    }
+
+    #[test]
+    fn disconnect_does_not_hide_an_existing_fault() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        a.fail_with(Some(PttError::Io("stuck".into())));
+        f.release(VHF, t, ReleaseReason::Requested);
+        a.fail_with(None);
+        f.on_disconnect(VHF, t);
+        assert!(matches!(f.state(VHF), Some(PttState::Fault(_))));
+        assert!(!f.reconnect(VHF, t), "a reconnect must not clear a fault");
+        assert!(f.recover(VHF, t));
+        assert_eq!(f.state(VHF), Some(&PttState::Idle));
+        assert_eq!(f.audit().last().unwrap().event, AuditEvent::Recovered);
+    }
+
+    #[test]
+    fn recover_never_interrupts_an_active_tx() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        f.request_tx(VHF, t, &auth()).unwrap();
+        assert!(!f.recover(VHF, t));
+        assert!(f.is_tx(VHF));
+        assert_eq!(a.last(), Some(true));
+    }
+
+    #[test]
+    fn absent_line_at_startup_does_not_block_the_other_radio() {
+        let (a, b) = (MockPtt::default(), MockPtt::default());
+        a.fail_with(Some(PttError::Disconnected));
+        let mut f = Fleet::new(vec![
+            PttController::new(VHF, a, Duration::from_secs(10)),
+            PttController::new(UHF, b, Duration::from_secs(10)),
+        ]);
+        f.request_tx(UHF, Instant::now(), &auth()).unwrap();
+    }
+
+    #[test]
+    fn trimming_the_audit_keeps_the_newest_entries() {
+        let (mut f, _a, _b) = fleet();
+        let t = Instant::now();
+        for _ in 0..5 {
+            let _ = f.request_tx(RadioId(9), t, &auth());
+        }
+        f.request_tx(VHF, t, &auth()).unwrap();
+        assert_eq!(f.trim_audit(2), 4);
+        assert_eq!(f.audit().len(), 2);
+        assert!(matches!(f.audit()[1].event, AuditEvent::Asserted { .. }));
+    }
+
+    #[test]
+    fn mock_line_reports_itself_as_simulated_even_when_boxed() {
+        let boxed: Box<dyn PttLine> = Box::new(MockPtt::default());
+        assert_eq!(boxed.backend(), Backend::Simulated);
+        let f = Fleet::new(vec![PttController::new(VHF, boxed, Duration::from_secs(1))]);
+        assert_eq!(f.backend(VHF), Some(Backend::Simulated));
     }
 }

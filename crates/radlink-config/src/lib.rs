@@ -35,6 +35,7 @@ pub enum CompatStatus {
 
 /// Stable audio device selector. Index/`/dev` numbers are deliberately not available.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AudioSelector {
     pub by_path: Option<String>,
     pub usb_serial: Option<String>,
@@ -45,23 +46,28 @@ impl AudioSelector {
     fn is_empty(&self) -> bool {
         [&self.by_path, &self.usb_serial, &self.name_contains]
             .iter()
-            .all(|f| f.as_deref().map_or(true, |s| s.trim().is_empty()))
+            .all(|f| f.as_deref().is_none_or(|s| s.trim().is_empty()))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PttMethod {
     /// Not chosen/verified yet. This radio cannot TX.
     Unverified,
-    Serial { port: AudioSelectorOrPort },
-    Gpio { line: String },
+    Serial {
+        port: AudioSelectorOrPort,
+    },
+    Gpio {
+        line: String,
+    },
 }
 
 /// Control port identifier; deliberately a string so it is not an index number.
 pub type AudioSelectorOrPort = String;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RadioConfig {
     pub id: u8,
     pub name: String,
@@ -75,8 +81,23 @@ pub struct RadioConfig {
     pub ptt: PttMethod,
     #[serde(default = "default_max_tx")]
     pub max_tx_secs: u32,
+    #[serde(default)]
+    pub tones: ToneSupport,
 }
 
+/// Which tones the operator knows this radio can be set to. Nothing is assumed from the model name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToneSupport {
+    #[serde(default)]
+    pub ctcss: bool,
+    #[serde(default)]
+    pub dcs: bool,
+}
+
+fn default_gateway_id() -> String {
+    "gateway".into()
+}
 fn default_status() -> CompatStatus {
     CompatStatus::Unverified
 }
@@ -88,11 +109,13 @@ fn default_max_tx() -> u32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InterlockConfig {
     Exclusive,
     /// Must contain a reference to the RF verification evidence.
-    Simultaneous { rf_evidence: String },
+    Simultaneous {
+        rf_evidence: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +127,7 @@ pub enum BridgeMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BridgeRuleConfig {
     pub from: u8,
     pub to: u8,
@@ -115,18 +139,56 @@ fn yes() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuthConfig {
     /// Name of the environment variable that holds the token. The token value is NOT stored in the file.
     pub admin_token_env: String,
     pub operator_token_env: String,
+    /// Optional file with one named credential per line (`<role> <name> <sha256 of the token>`).
+    /// It is re-read while running, so tokens can be rotated or revoked without a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteAccess {
+    /// Only loopback addresses may be bound.
+    #[default]
+    Disabled,
+    /// The operator states that a TLS reverse proxy is in front of the gateway.
+    BehindTlsProxy,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub remote_access: RemoteAccess,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioConfig {
+    /// Opens capture streams to measure levels. Playback is never opened by the gateway.
+    #[serde(default)]
+    pub capture: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
+    /// Written to every audit record so logs from several gateways can be told apart.
+    #[serde(default = "default_gateway_id")]
+    pub gateway_id: String,
     pub antenna_mode: AntennaMode,
     pub interlock: InterlockConfig,
     pub bridge_mode: BridgeMode,
     pub auth: AuthConfig,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    #[serde(default)]
+    pub audio: AudioConfig,
     #[serde(default)]
     pub radios: Vec<RadioConfig>,
     #[serde(default)]
@@ -159,6 +221,10 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
     let mut v = Vec::new();
     let mut bad = |path: String, message: String| v.push(Issue { path, message });
 
+    let id = &cfg.gateway_id;
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        bad("gateway_id".into(), "must be 1..=64 letters, digits, '-', '_' or '.'".into());
+    }
     if cfg.radios.is_empty() {
         bad("radios".into(), "at least one radio is required".into());
     }
@@ -181,7 +247,18 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
             bad(format!("{p}.max_tx_secs"), "must be 1..=600 seconds".into());
         }
         if r.compat_status == CompatStatus::Unsupported {
-            bad(format!("{p}.compat_status"), "model ditandai unsupported".into());
+            bad(format!("{p}.compat_status"), "the model is marked unsupported".into());
+        }
+    }
+    // One soundcard feeding two radios would put one radio's audio on the other.
+    for (i, r) in cfg.radios.iter().enumerate() {
+        for o in &cfg.radios[..i] {
+            if !r.audio_in.is_empty() && r.audio_in == o.audio_in {
+                bad(format!("radios[{i}].audio_in"), format!("same selector as radio {}", o.id));
+            }
+            if !r.audio_out.is_empty() && r.audio_out == o.audio_out {
+                bad(format!("radios[{i}].audio_out"), format!("same selector as radio {}", o.id));
+            }
         }
     }
     // Two radios on the same band conflict with the VHF/UHF pilot pair.
@@ -207,12 +284,16 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         InterlockConfig::Exclusive => {}
         InterlockConfig::Simultaneous { rf_evidence } => {
             if rf_evidence.trim().is_empty() {
-                bad("interlock.rf_evidence".into(), "simultaneous TX needs a reference to RF verification evidence".into());
+                bad(
+                    "interlock.rf_evidence".into(),
+                    "simultaneous TX needs a reference to RF verification evidence".into(),
+                );
             }
             if cfg.antenna_mode == AntennaMode::Single {
                 bad(
                     "interlock".into(),
-                    "simultaneous TX is not allowed with a single antenna without combiner verification; use exclusive".into(),
+                    "simultaneous TX is not allowed with a single antenna without combiner verification; use exclusive"
+                        .into(),
                 );
             }
         }
@@ -232,7 +313,9 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         }
     }
 
-    for (k, name) in [("auth.admin_token_env", &cfg.auth.admin_token_env), ("auth.operator_token_env", &cfg.auth.operator_token_env)] {
+    for (k, name) in
+        [("auth.admin_token_env", &cfg.auth.admin_token_env), ("auth.operator_token_env", &cfg.auth.operator_token_env)]
+    {
         if name.trim().is_empty() {
             bad(k.into(), "environment variable name is empty".into());
         }
@@ -343,5 +426,36 @@ mod tests {
     #[test]
     fn unknown_fields_in_bad_toml_are_parse_errors() {
         assert!(matches!(parse("not toml ["), Err(ConfigError::Parse(_))));
+    }
+
+    #[test]
+    fn misspelled_keys_are_rejected_instead_of_silently_using_defaults() {
+        let typo = SAMPLE.replacen("max_tx_secs", "max_tx_sec", 1);
+        assert!(matches!(parse(&typo), Err(ConfigError::Parse(m)) if m.contains("max_tx_sec")));
+        let typo = format!("antena_mode = \"single\"\n{SAMPLE}");
+        assert!(matches!(parse(&typo), Err(ConfigError::Parse(_))));
+    }
+
+    #[test]
+    fn optional_sections_default_to_the_safe_choice() {
+        let c = cfg();
+        assert_eq!(c.network.remote_access, RemoteAccess::Disabled);
+        assert!(!c.audio.capture);
+        assert_eq!(c.auth.tokens_file, None);
+    }
+
+    #[test]
+    fn two_radios_may_not_share_one_soundcard_selector() {
+        let v = issues(|c| c.radios[1].audio_in = c.radios[0].audio_in.clone());
+        assert!(has(&v, "radios[1].audio_in"));
+        let v = issues(|c| c.radios[1].audio_out = c.radios[0].audio_out.clone());
+        assert!(has(&v, "radios[1].audio_out"));
+    }
+
+    #[test]
+    fn gateway_id_must_be_a_plain_identifier() {
+        assert!(has(&issues(|c| c.gateway_id = " ".into()), "gateway_id"));
+        assert!(has(&issues(|c| c.gateway_id = "a\nb".into()), "gateway_id"));
+        assert!(issues(|c| c.gateway_id = "site-01.north".into()).is_empty());
     }
 }

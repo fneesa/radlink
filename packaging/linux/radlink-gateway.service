@@ -1,0 +1,39 @@
+[Unit]
+Description=RADLINK gateway
+Documentation=https://github.com/fneesa/radlink
+After=network.target sound.target
+
+[Service]
+User=radlink
+Group=radlink
+SupplementaryGroups=audio
+WorkingDirectory=/var/lib/radlink
+StateDirectory=radlink
+StateDirectoryMode=0750
+# RADLINK_ADMIN_TOKEN and RADLINK_OPERATOR_TOKEN; not needed with [auth] tokens_file.
+EnvironmentFile=-/etc/radlink/gateway.env
+ExecStart=/usr/local/bin/radlink-gateway --config /etc/radlink/gateway.toml --audit-file /var/lib/radlink/audit/gateway-audit.jsonl
+Restart=on-failure
+RestartSec=5
+# SIGTERM releases PTT at once; open connections then get 5 s.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+
+[Install]
+WantedBy=multi-user.target

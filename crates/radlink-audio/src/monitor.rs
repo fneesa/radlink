@@ -8,14 +8,19 @@ use std::time::{Duration, Instant};
 
 use radlink_config::AudioSelector;
 
-use crate::devices::{DeviceInfo, Direction, Resolution, resolve};
+use crate::devices::{resolve, DeviceInfo, Direction, Resolution};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotState {
     Missing,
-    Present { id: String, name: String },
+    Present {
+        id: String,
+        name: String,
+    },
     /// Several devices match the selector; none is chosen.
-    Ambiguous { count: usize },
+    Ambiguous {
+        count: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,9 +48,23 @@ impl SelectionTracker {
     pub fn new(stable_for: Duration, selectors: Vec<(u8, Direction, AudioSelector)>) -> Self {
         let slots = selectors
             .into_iter()
-            .map(|(radio, direction, selector)| Slot { radio, direction, selector, reported: SlotState::Missing, pending: None })
+            .map(|(radio, direction, selector)| Slot {
+                radio,
+                direction,
+                selector,
+                reported: SlotState::Missing,
+                pending: None,
+            })
             .collect();
         Self { stable_for, slots }
+    }
+
+    /// The tracked radios, each once.
+    pub fn radios(&self) -> Vec<u8> {
+        let mut v: Vec<u8> = self.slots.iter().map(|s| s.radio).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub fn state(&self, radio: u8, direction: Direction) -> Option<&SlotState> {
@@ -67,7 +86,8 @@ impl SelectionTracker {
                 continue;
             }
             // Losing a device that was in use is reported at once.
-            let lost = matches!(slot.reported, SlotState::Present { .. }) && !matches!(current, SlotState::Present { .. });
+            let lost =
+                matches!(slot.reported, SlotState::Present { .. }) && !matches!(current, SlotState::Present { .. });
             let due = lost
                 || match &slot.pending {
                     Some((state, since)) if *state == current => now.saturating_duration_since(*since) >= stable_for,
@@ -79,9 +99,13 @@ impl SelectionTracker {
                     events.push(AudioEvent::Lost { radio: slot.radio, direction: slot.direction });
                 }
                 let event = match &current {
-                    SlotState::Present { name, .. } => AudioEvent::Connected { radio: slot.radio, direction: slot.direction, name: name.clone() },
+                    SlotState::Present { name, .. } => {
+                        AudioEvent::Connected { radio: slot.radio, direction: slot.direction, name: name.clone() }
+                    }
                     SlotState::Missing => AudioEvent::Lost { radio: slot.radio, direction: slot.direction },
-                    SlotState::Ambiguous { count } => AudioEvent::Ambiguous { radio: slot.radio, direction: slot.direction, count: *count },
+                    SlotState::Ambiguous { count } => {
+                        AudioEvent::Ambiguous { radio: slot.radio, direction: slot.direction, count: *count }
+                    }
                 };
                 events.push(event);
                 slot.reported = current;
@@ -120,7 +144,11 @@ mod tests {
     fn tracker() -> SelectionTracker {
         SelectionTracker::new(
             STABLE,
-            vec![(1, Direction::Input, sel("VHF")), (1, Direction::Output, sel("VHF")), (2, Direction::Input, sel("UHF"))],
+            vec![
+                (1, Direction::Input, sel("VHF")),
+                (1, Direction::Output, sel("VHF")),
+                (2, Direction::Input, sel("UHF")),
+            ],
         )
     }
 

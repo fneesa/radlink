@@ -8,8 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
-    App, Application, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, prelude::*,
-    px, rgb, size,
+    div, prelude::*, px, rgb, size, App, Application, Bounds, Context, Render, Window, WindowBounds, WindowOptions,
 };
 use radlink_compat::CompatDb;
 use radlink_core::{DeviceView, JournalEntry, Service};
@@ -60,11 +59,7 @@ impl Render for Dashboard {
         ));
 
         if snap.devices.is_empty() {
-            let headline = if snap.source_ok {
-                "Waiting for device"
-            } else {
-                "Source unavailable"
-            };
+            let headline = if snap.source_ok { "Waiting for device" } else { "Source unavailable" };
             let hint = if snap.source_ok {
                 "Plug the USB cable into the computer. No need to press any button on the radio."
             } else {
@@ -90,34 +85,22 @@ impl Render for Dashboard {
         }
 
         body.child(section_card("Recent activity", journal_list(&journal))).child(
-            div()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child(
-                    "A \"possibly\" status is based only on the chipset VID/PID and does not confirm the \
+            div().text_xs().text_color(rgb(MUTED)).child(
+                "A \"possibly\" status is based only on the chipset VID/PID and does not confirm the \
                      cable model. Radio identification is not available in this release.",
-                ),
+            ),
         )
     }
 }
 
 fn header(mode: &'static str, db_version: &str) -> impl IntoElement {
-    let mode_label = if mode == "demo" {
-        "Demo mode (simulated)"
-    } else {
-        "Real device"
-    };
+    let mode_label = if mode == "demo" { "Demo mode (simulated)" } else { "Real device" };
     div()
         .flex()
         .justify_between()
         .items_center()
         .child(div().text_xl().child("RADLINK"))
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(MUTED))
-                .child(format!("{mode_label} · database {db_version}")),
-        )
+        .child(div().text_sm().text_color(rgb(MUTED)).child(format!("{mode_label} · database {db_version}")))
 }
 
 fn journal_list(entries: &[JournalEntry]) -> impl IntoElement {
@@ -127,11 +110,7 @@ fn journal_list(entries: &[JournalEntry]) -> impl IntoElement {
     }
     for entry in entries.iter().take(30) {
         let color = if entry.level == "error" { ERR } else { MUTED };
-        list = list.child(
-            div()
-                .text_color(rgb(color))
-                .child(format!("{} — {}", entry.at, entry.message)),
-        );
+        list = list.child(div().text_color(rgb(color)).child(format!("{} — {}", entry.at, entry.message)));
     }
     list
 }
@@ -175,10 +154,12 @@ fn device_card(view: &DeviceView) -> impl IntoElement {
         .border_1()
         .border_color(rgb(BORDER))
         .child(div().text_base().child(report.summary.clone()))
-        .child(div().text_sm().text_color(rgb(MUTED)).child(format!(
-            "{} · VID {:04X} PID {:04X}",
-            view.device.description, view.device.vid, view.device.pid
-        )))
+        .child(
+            div().text_sm().text_color(rgb(MUTED)).child(format!(
+                "{} · VID {:04X} PID {:04X}",
+                view.device.description, view.device.vid, view.device.pid
+            )),
+        )
         .child(row)
 }
 
@@ -213,28 +194,22 @@ fn main() {
         start(PlatformSource, POLL_EVERY, STABLE_FOR)
     };
     let mode: &'static str = if demo { "demo" } else { "device" };
-    let service = Service::new(handle, db, mode, Some(Path::new(LOG_DIR)))
-        .expect("failed to open the log file");
+    let service = Service::new(handle, db, mode, Some(Path::new(LOG_DIR))).expect("failed to open the log file");
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
         cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
             move |_, cx| {
                 let view = cx.new(|_| Dashboard { service });
 
                 // UI polling: requests a periodic re-render so status and journal stay fresh.
                 let weak = view.downgrade();
-                cx.spawn(async move |cx| {
-                    loop {
-                        cx.background_executor().timer(UI_TICK).await;
-                        let alive = weak.update(cx, |_, cx| cx.notify()).is_ok();
-                        if !alive {
-                            break;
-                        }
+                cx.spawn(async move |cx| loop {
+                    cx.background_executor().timer(UI_TICK).await;
+                    let alive = weak.update(cx, |_, cx| cx.notify()).is_ok();
+                    if !alive {
+                        break;
                     }
                 })
                 .detach();

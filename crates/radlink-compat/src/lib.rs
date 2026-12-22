@@ -126,34 +126,22 @@ impl CompatDb {
     pub fn load_dir(dir: &Path) -> Result<Self, CompatError> {
         let read = |name: &str| -> Result<String, CompatError> {
             let path = dir.join(name);
-            std::fs::read_to_string(&path).map_err(|e| CompatError::Io {
-                file: name.to_string(),
-                message: e.to_string(),
-            })
+            std::fs::read_to_string(&path)
+                .map_err(|e| CompatError::Io { file: name.to_string(), message: e.to_string() })
         };
         Self::from_sources(&read("manifest.toml")?, &read("chipsets.toml")?, &read("cables.toml")?)
     }
 
     /// Parses and validates from raw text. Fails if there is any issue at all.
     pub fn from_sources(manifest: &str, chipsets: &str, cables: &str) -> Result<Self, CompatError> {
-        let manifest: Manifest = toml::from_str(manifest).map_err(|e| CompatError::Parse {
-            file: "manifest.toml".into(),
-            message: e.message().to_string(),
-        })?;
-        let chipsets: ChipsetsFile = toml::from_str(chipsets).map_err(|e| CompatError::Parse {
-            file: "chipsets.toml".into(),
-            message: e.message().to_string(),
-        })?;
-        let cables: CablesFile = toml::from_str(cables).map_err(|e| CompatError::Parse {
-            file: "cables.toml".into(),
-            message: e.message().to_string(),
-        })?;
+        let manifest: Manifest = toml::from_str(manifest)
+            .map_err(|e| CompatError::Parse { file: "manifest.toml".into(), message: e.message().to_string() })?;
+        let chipsets: ChipsetsFile = toml::from_str(chipsets)
+            .map_err(|e| CompatError::Parse { file: "chipsets.toml".into(), message: e.message().to_string() })?;
+        let cables: CablesFile = toml::from_str(cables)
+            .map_err(|e| CompatError::Parse { file: "cables.toml".into(), message: e.message().to_string() })?;
 
-        let db = Self {
-            manifest,
-            chipsets: chipsets.chipset,
-            cables: cables.cable,
-        };
+        let db = Self { manifest, chipsets: chipsets.chipset, cables: cables.cable };
         let issues = db.validate();
         if issues.is_empty() {
             Ok(db)
@@ -177,12 +165,8 @@ impl CompatDb {
     /// Validation rules (docs/programming/02, section 3).
     pub fn validate(&self) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
-        let mut issue = |entry: String, message: &str| {
-            issues.push(ValidationIssue {
-                entry,
-                message: message.to_string(),
-            })
-        };
+        let mut issue =
+            |entry: String, message: &str| issues.push(ValidationIssue { entry, message: message.to_string() });
 
         // A chipset is a USB-level thing. It must not be declared verified for a radio.
         check_unique_ids(self.chipsets.iter().map(|c| c.id.as_str()), "chipset", &mut issue);
@@ -266,9 +250,7 @@ pub fn parse_hex16(text: &str) -> Option<u16> {
 }
 
 fn signatures_contain(signatures: &[Signature], vid: u16, pid: u16) -> bool {
-    signatures
-        .iter()
-        .any(|s| parse_hex16(&s.vid) == Some(vid) && parse_hex16(&s.pid) == Some(pid))
+    signatures.iter().any(|s| parse_hex16(&s.vid) == Some(vid) && parse_hex16(&s.pid) == Some(pid))
 }
 
 fn check_unique_ids<'a>(ids: impl Iterator<Item = &'a str>, kind: &str, issue: &mut impl FnMut(String, &str)) {

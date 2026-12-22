@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-label="RADLINK: radio programming and gateway platform">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#060b14"/><stop offset="1" stop-color="#0d1b2e"/></linearGradient>
+<linearGradient id="t" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5ef2d6"/><stop offset="1" stop-color="#5aa9ff"/></linearGradient>
+<pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1c3350" stroke-width="1" opacity=".55"/></pattern>
+</defs>
+<style>
+.r{fill:none;stroke:#5ef2d6;stroke-width:2;transform-origin:980px 160px;animation:p 4s linear infinite;opacity:0}
+.r2{animation-delay:1.33s}.r3{animation-delay:2.66s}
+@keyframes p{0%{transform:scale(.15);opacity:.9}100%{transform:scale(1);opacity:0}}
+.w{stroke-dasharray:14 10;animation:d 2.5s linear infinite}@keyframes d{to{stroke-dashoffset:-48}}
+@media (prefers-reduced-motion:reduce){.r{animation:none;opacity:.35}.r2{transform:scale(.7)}.r3{transform:scale(.4)}.w{animation:none}}
+text{font-family:ui-sans-serif,system-ui,'Segoe UI',Helvetica,Arial,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+</style>
+<rect width="1200" height="320" rx="18" fill="url(#bg)"/><rect width="1200" height="320" rx="18" fill="url(#g)"/>
+<circle class="r" cx="980" cy="160" r="135"/><circle class="r r2" cx="980" cy="160" r="135"/><circle class="r r3" cx="980" cy="160" r="135"/>
+<path class="w" d="M700 160H930" stroke="#5ab8f5" stroke-width="2.5" fill="none"/>
+<circle cx="700" cy="160" r="6" fill="#5aa9ff"/>
+<path d="M980 150v78M958 228h44M980 150l-22 78M980 150l22 78" stroke="#dcecff" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="980" cy="146" r="9" fill="#5ef2d6"/>
+<text x="64" y="150" font-size="92" font-weight="800" letter-spacing="6" fill="url(#t)">RADLINK</text>
+<text x="68" y="196" font-size="24" fill="#dcecff">Radio programming and audio–PTT gateway</text>
+<text class="m" x="68" y="240" font-size="16" fill="#8fb0d3">Rust · Windows + Linux · fail-safe by design</text>
+</svg>

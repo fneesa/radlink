@@ -35,10 +35,7 @@ pub fn parse_vid_pid(instance_id: &str) -> Option<(u16, u16)> {
     let upper = instance_id.to_ascii_uppercase();
     let vid = field_after(&upper, "VID_")?;
     let pid = field_after(&upper, "PID_")?;
-    Some((
-        u16::from_str_radix(vid, 16).ok()?,
-        u16::from_str_radix(pid, 16).ok()?,
-    ))
+    Some((u16::from_str_radix(vid, 16).ok()?, u16::from_str_radix(pid, 16).ok()?))
 }
 
 fn field_after<'a>(text: &'a str, key: &str) -> Option<&'a str> {

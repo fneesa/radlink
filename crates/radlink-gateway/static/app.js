@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 $('token').value = sessionStorage.getItem('rl_token') || '';
 $('op').value = sessionStorage.getItem('rl_op') || '';
-$('save').onclick = () => { sessionStorage.setItem('rl_token', $('token').value); sessionStorage.setItem('rl_op', $('op').value); refresh(); };
+$('save').onclick = () => { sessionStorage.setItem('rl_token', $('token').value); sessionStorage.setItem('rl_op', $('op').value); refresh(); loadConfig(); };
 
 async function api(path, method = 'GET', body) {
   const headers = { Authorization: 'Bearer ' + $('token').value, 'X-Operator': $('op').value };
@@ -14,31 +14,80 @@ async function api(path, method = 'GET', body) {
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 
 async function refresh() {
+  if (!$('token').value) { $('auth').textContent = 'enter a token'; return; }
   const s = await api('/api/status');
   $('auth').textContent = s.ok ? 'authenticated' : 'rejected (' + s.status + ')';
   $('auth').className = s.ok ? 'ok' : 'err';
   if (!s.ok) return;
   const d = s.data;
-  $('banner').textContent = 'Backend: ' + d.backend + ' — no real radio and no RF transmission. Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + (d.interlock && d.interlock.mode ? d.interlock.mode : JSON.stringify(d.interlock));
+  const h = d.health;
+  $('banner').textContent = 'Mode: ' + h.mode + (h.mode === 'SIMULATION' ? ' — no real radio and no RF transmission' : '') + '. Gateway: ' + d.gateway_id + ' v' + d.version + ' · Antenna: ' + d.antenna_mode + ' · Bridge: ' + d.bridge_mode + ' · Interlock: ' + (d.interlock && d.interlock.mode ? d.interlock.mode : JSON.stringify(d.interlock));
   const tb = $('radios'); tb.replaceChildren();
   for (const r of d.radios) {
     const tr = el('tr');
-    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, r.audio_ready ? 'ready' : 'missing', r.ptt]) tr.append(el('td', String(v)));
+    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, audioText(r.audio), r.ptt]) tr.append(el('td', String(v)));
     const td = el('td');
     const tx = el('button', 'TX'); tx.onclick = () => act('/api/tx/request', { radio: r.id });
     const rel = el('button', 'Release'); rel.onclick = () => act('/api/tx/release', { radio: r.id });
-    td.append(tx, ' ', rel); tr.append(td); tb.append(tr);
+    td.append(tx, ' ', rel);
+    if (r.ptt.startsWith('fault')) {
+      const clr = el('button', 'Clear fault (admin)');
+      clr.onclick = () => { if (confirm('Have you checked that radio ' + r.id + ' is not transmitting?')) act('/api/tx/clear-fault', { radio: r.id }); };
+      td.append(' ', clr);
+    }
+    tr.append(td); tb.append(tr);
   }
+  const hb = $('health'); hb.replaceChildren(el('div', h.ready ? 'Ready (' + h.mode + ')' : 'NOT ready', h.ready ? 'ok' : 'err'));
+  for (const [k, c] of Object.entries(h.subsystems)) hb.append(el('div', k + ': ' + c.detail, c.ok ? 'ok' : 'err'));
+  hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
+  tones(await api('/api/tone'));
+  events('incidents', await api('/api/incidents'));
+  events('audit', await api('/api/audit'));
+}
+function tones(r) {
+  if (!r.ok) return;
+  const pick = $('tradio');
+  if (pick.options.length !== r.data.length) pick.replaceChildren(...r.data.map((t) => { const o = el('option', t.name); o.value = t.radio; return o; }));
+  $('tones').replaceChildren(...r.data.map((t) => {
+    const tr = el('tr');
+    const note = t.history.length ? t.history[0].note : '';
+    for (const v of [t.name, t.status.replace('_', ' '), t.detected || '–', t.mapped || '–', t.applied || '–', note]) tr.append(el('td', v));
+    return tr;
+  }));
+}
+function events(id, r) {
+  const box = $(id); box.replaceChildren();
+  if (!r.ok) return;
+  if (!r.data.length) box.append(el('div', 'none'));
+  for (const e of r.data.slice(-30).reverse()) box.append(el('div', e.ts + ' · ' + (e.radio === null || e.event.startsWith('radio ') ? '' : 'radio ' + e.radio + ' · ') + e.event));
+}
+function audioText(a) {
+  const c = a.capture;
+  if (!c) return a.ready ? 'devices present, no stream' : 'in ' + a.input + ', out ' + a.output;
+  let t = 'capture ' + c.state;
+  if (c.state === 'active' && c.rms_dbfs !== null) {
+    t += ' · ' + c.rms_dbfs.toFixed(0) + ' dBFS' + (c.silent ? ' · silent' : '');
+    if (c.latency_ms !== null) t += ' · ' + c.latency_ms.toFixed(0) + ' ms';
+  }
+  if (c.clipped_blocks) t += ' · clipped ' + c.clipped_blocks;
+  if (c.overruns) t += ' · overruns ' + c.overruns;
+  if (c.reconnects) t += ' · reconnects ' + c.reconnects;
+  if (c.state === 'failed') t += ' · ' + c.last_error;
+  return t;
+}
+async function loadConfig() {
+  if (!$('token').value) return;
   const c = await api('/api/config');
   $('cfg').textContent = c.ok ? JSON.stringify(c.data) : 'Admin only (' + c.status + ')';
-  const a = await api('/api/audit');
-  const box = $('audit'); box.replaceChildren();
-  if (a.ok) for (const e of a.data.slice(-30).reverse()) box.append(el('div', '+' + e.t_ms + ' ms · radio ' + e.radio + ' · ' + e.event));
 }
 async function act(path, body) {
   const r = await api(path, 'POST', body);
   if (!r.ok) alert((r.data && r.data.error) || ('failed ' + r.status));
   refresh();
 }
+const toneBody = () => ({ radio: Number($('tradio').value), tone: $('ttone').value });
+$('tdetect').onclick = () => act('/api/tone/detect', { radio: toneBody().radio });
+$('tselect').onclick = () => act('/api/tone/select', toneBody());
+$('tconfirm').onclick = () => act('/api/tone/confirm', toneBody());
 $('estop').onclick = () => act('/api/tx/emergency-release', {});
-refresh(); setInterval(refresh, 2000);
+refresh(); loadConfig(); setInterval(refresh, 2000);

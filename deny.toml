@@ -1,0 +1,18 @@
+# Dependency policy, checked in CI with `cargo deny --exclude radlink-desktop check`.
+# The desktop crate is excluded: its GUI toolkit has a separate, much larger dependency tree.
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Permissive licenses only, all compatible with RADLINK's own Apache-2.0.
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "BSL-1.0", "Unicode-3.0", "Zlib"]
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

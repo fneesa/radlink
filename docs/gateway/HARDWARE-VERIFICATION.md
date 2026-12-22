@@ -51,3 +51,27 @@ Per SCOM FC10 PRO radio (and DSR as an evaluation target). Nothing is filled in 
 - CPAL/ALSA reports one physical card as many "devices" (`alsa:front:CARD=Intel`, `surround40:`, `surround51:`, etc.), plus `alsa:default`, `alsa:pipewire`, `alsa:null`.
 - As a result, the `name_contains`/`by_path` selectors on a real USB soundcard will almost certainly return `ambiguous` (several PCMs for the same card). Not handled yet: a rule for choosing one PCM per card (e.g. only `hw:`/`plughw:`) is needed after testing with a real USB soundcard. Until then an `ambiguous` result is refused, not picked at random.
 - `usb_serial` and `by_path` only match the ID/address reported by CPAL; it is not proven that they carry the USB serial.
+
+## 6. Endpoint selection rule (2026-12-22, still unverified on real hardware)
+
+- If every match belongs to ONE ALSA card, the best PCM is chosen in the order `plughw`, `hw`, `sysdefault`, `front`. Matches on two cards, or two subdevices of one card, are still refused as ambiguous.
+- CPAL lists each ALSA card by name and again by index (`CARD=0`). The index aliases are ignored when the named card also matches.
+- WASAPI endpoint IDs do not name the physical card, so nothing is merged on Windows.
+
+## 7. Test record template
+
+A capability may only move to `partial`/`supported` with a completed record. One record per capability, not per radio model. A build, a detected device or a simulation is not evidence.
+
+| Field | Value |
+|---|---|
+| Capability (enumerate / capture / playback / PTT / identify / read / write) | |
+| Radio model, hardware revision, firmware | |
+| Interface or soundcard, USB ID | |
+| OS and version, CPU architecture, driver version | |
+| RADLINK version and commit | |
+| Steps, expected result, observed result | |
+| Failure tests (unplug during use, stuck PTT, process killed during TX) | |
+| Result: pass / fail / blocked / not tested | |
+| Tester, date, link to logs | |
+
+**Nothing has been tested on real hardware yet, so there are no records.**
