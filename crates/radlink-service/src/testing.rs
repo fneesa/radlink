@@ -1,6 +1,7 @@
 //! Helpers for tests, also those of other crates.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, io};
@@ -32,8 +33,11 @@ impl Drop for TempDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+/// A new directory with every call: tests that share a helper run at the same time.
 pub fn tmp(name: &str) -> TempDir {
-    let d = std::env::temp_dir().join(format!("radlink-gw-{name}-{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("radlink-gw-{name}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     TempDir(d)
