@@ -152,7 +152,10 @@ pub mod tests {
     }
 
     fn target(url: &str, format: AlertFormat) -> Result<Target, String> {
-        let d = crate::audit_sink::tests::tmp(&format!("alert-{format:?}"));
+        // Tests run at the same time, so each call needs its own folder.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = crate::audit_sink::tests::tmp(&format!("alert-{n}"));
         let f = d.0.join("url");
         std::fs::write(&f, format!("{url}\n")).unwrap();
         Target::load(&AlertsConfig { url_file: f.display().to_string(), format }, "gw")
