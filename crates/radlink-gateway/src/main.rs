@@ -51,6 +51,7 @@ mod proposal;
 mod service;
 mod setup;
 mod sound;
+mod voice;
 use radlink_service::audit_sink::{self, AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta, ThreadedSink};
 use radlink_service::auth::{self, Action, Auth, Identity, Role};
 use radlink_service::http::{boot_id, check_bind, guard_response, stop_signal};
