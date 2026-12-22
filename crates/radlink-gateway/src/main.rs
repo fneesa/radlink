@@ -391,6 +391,38 @@ impl Core {
         Some(ApiError(code, format!("denied: {why}")))
     }
 
+    /// Somebody in the voice group speaks. The same rules as for a person at the dashboard.
+    fn voice_key(&mut self, radio: u8, speaker: &str, now: Instant) -> Result<(), String> {
+        if let Some(ApiError(_, why)) = self.tx_refusal(radio, now) {
+            return Err(why);
+        }
+        let auth = Authorization::new(&format!("voice: {speaker}")).expect("is not empty");
+        let result = self.fleet.request_tx(RadioId(radio), now, &auth);
+        self.flush_audit(None);
+        if result.is_ok() && !self.audit_ok {
+            self.fleet.release(RadioId(radio), now, ReleaseReason::Fault);
+            self.collect(None);
+            return Err("denied: audit log cannot be written".into());
+        }
+        result.map_err(|d| match d {
+            DenyReason::Interlock(other) => format!("denied: radio {} is transmitting", other.0),
+            _ => "denied: the radio is transmitting already or not usable".into(),
+        })
+    }
+
+    /// The transmission that began at `since` is still going on.
+    fn voice_keyed(&self, radio: u8, since: Instant) -> bool {
+        self.fleet.state(RadioId(radio)) == Some(&PttState::Tx { since })
+    }
+
+    /// Ends only the transmission that began at `since`, not one of somebody else.
+    fn voice_unkey(&mut self, radio: u8, since: Instant, now: Instant) {
+        if self.voice_keyed(radio, since) {
+            self.fleet.release(RadioId(radio), now, ReleaseReason::Requested);
+            self.flush_audit(None);
+        }
+    }
+
     fn ts(&self, at: Instant) -> String {
         let secs = self.start_wall_secs + at.saturating_duration_since(self.started).as_secs();
         radlink_diag::format_utc(secs)
@@ -560,6 +592,8 @@ struct AppState {
     /// never delays PTT.
     heard: Arc<Mutex<HashMap<u8, (Instant, RecentAudio)>>>,
     archive: archive::Shared,
+    /// The radios that are members of a voice group.
+    voice: Arc<HashMap<u8, voice::Line>>,
 }
 
 struct ApiError(StatusCode, String);
@@ -706,6 +740,7 @@ fn status_json(app: &AppState, now: Instant) -> Value {
                     "output": slot_text(core.tracker.state(r.id, Direction::Output)),
                     "capture": if core.capture { core.streams.get(&r.id).map(stream_json) } else { None },
                 },
+                "voice": app.voice.get(&r.id).map(voice::Line::json),
             })
         })
         .collect();
@@ -1037,6 +1072,9 @@ async fn sim_rx(State(app): State<AppState>, headers: HeaderMap, Json(req): Json
             }
         }
     }
+    if let Some(line) = app.voice.get(&req.radio) {
+        line.simulate(req.active);
+    }
     let events = core.bridge.on_rx(&mut core.fleet, RadioId(req.radio), req.active, now);
     core.flush_audit(Some(request_id(&headers)));
     if !core.audit_ok && events.iter().any(|e| matches!(e, BridgeEvent::Forwarding { .. })) {
@@ -1259,6 +1297,7 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
         config: Arc::new(cfg),
         heard: Default::default(),
         archive: Default::default(),
+        voice: Default::default(),
     })
 }
 
@@ -1280,9 +1319,13 @@ fn run_capture(app: AppState) {
         };
         let mut all = Vec::new();
         for (radio, device) in targets {
-            let s = sessions
-                .entry(radio)
-                .or_insert_with(|| StreamSession::capture(hub.tap(side(radio))).keep_recent(TONE_WINDOW));
+            let s = sessions.entry(radio).or_insert_with(|| {
+                let s = StreamSession::capture(hub.tap(side(radio))).keep_recent(TONE_WINDOW);
+                match app.voice.get(&radio) {
+                    Some(line) => s.listen(line.listener()),
+                    None => s,
+                }
+            });
             s.set_device(device.as_deref());
             s.poll(Instant::now());
             // What a radio picks up while it transmits is not a received signal.
@@ -1424,8 +1467,8 @@ async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
     ready: impl FnOnce(),
 ) -> Result<(), Box<dyn Error>> {
-    let (path, audit_path) = paths(&args);
-    let path = path.display();
+    let (config_path, audit_path) = paths(&args);
+    let path = config_path.display();
     let addr: SocketAddr = arg(&args, "--addr").unwrap_or_else(|| "127.0.0.1:8100".into()).parse()?;
 
     let text = std::fs::read_to_string(path.to_string())
@@ -1439,7 +1482,10 @@ async fn serve(
     })?;
     check_bind(addr, cfg.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let alerts = cfg.alerts.as_ref().map(|a| alert::Target::load(a, &cfg.gateway_id)).transpose()?;
-    let app = build_state(cfg)?;
+    let mut app = build_state(cfg)?;
+    if let Some(v) = &app.config.voice {
+        app.voice = Arc::new(voice::start(v, &config_path, &app.core));
+    }
     let core = app.core.clone();
     let meta = SinkMeta { gateway: app.config.gateway_id.clone(), boot: boot_id().into() };
     let file = JsonlFileSink::open(&audit_path, meta, Rotation::default())
@@ -1574,10 +1620,10 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    const ADMIN: &str = "admin-token-0123456789";
-    const OPER: &str = "operator-token-0123456789";
+    pub const ADMIN: &str = "admin-token-0123456789";
+    pub const OPER: &str = "operator-token-0123456789";
 
-    fn app_with(mutate: impl FnOnce(&mut GatewayConfig)) -> AppState {
+    pub fn app_with(mutate: impl FnOnce(&mut GatewayConfig)) -> AppState {
         let mut cfg = radlink_config::parse(include_str!("../../../configs/gateway.example.toml")).unwrap();
         mutate(&mut cfg);
         AppState {
@@ -1586,10 +1632,11 @@ mod tests {
             config: Arc::new(cfg),
             heard: Default::default(),
             archive: Default::default(),
+            voice: Default::default(),
         }
     }
 
-    async fn call(
+    pub async fn call(
         app: &AppState,
         method: &str,
         path: &str,
@@ -2367,5 +2414,38 @@ mod tests {
         let r = audit_sink::verify(&d.audit().join("gateway-audit.jsonl")).unwrap();
         assert!(r.records >= 1);
         std::fs::remove_dir_all(&d.0).unwrap();
+    }
+
+    #[test]
+    fn a_voice_group_has_no_more_rights_than_a_person() {
+        let app = app_with(|_| {});
+        let mut core = lock(&app.core);
+        let sink = radlink_service::testing::MemSink::default();
+        core.sink = Some(Box::new(sink.clone()));
+        let t = Instant::now();
+        let audit_fails = |fail| *sink.fail.lock().unwrap() = fail;
+
+        audit_fails(true);
+        assert!(core.voice_key(1, "Post 3", t).unwrap_err().contains("audit log"));
+        assert!(!core.fleet.is_tx(RadioId(1)));
+        audit_fails(false);
+        core.require_audio = true;
+        assert!(core.voice_key(1, "Post 3", t).unwrap_err().contains("audio"));
+        core.require_audio = false;
+        core.shutting_down = true;
+        assert!(core.voice_key(1, "Post 3", t).is_err());
+        core.shutting_down = false;
+        assert!(!core.fleet.is_tx(RadioId(1)));
+
+        core.voice_key(1, "Post 3", t).unwrap();
+        assert!(core.voice_keyed(1, t));
+        assert!(core.voice_key(1, "Post 4", t).is_err() && core.voice_key(2, "Post 4", t).is_err());
+        let later = t + Duration::from_secs(1);
+        core.voice_unkey(1, later, later);
+        assert!(core.fleet.is_tx(RadioId(1)), "that was not the transmission of this group");
+        core.voice_unkey(1, t, later);
+        assert!(!core.fleet.is_tx(RadioId(1)));
+        let rows = sink.rows.lock().unwrap();
+        assert!(rows.contains(&"TX by voice: Post 3".to_string()), "{rows:?}");
     }
 }

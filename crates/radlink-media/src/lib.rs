@@ -8,7 +8,8 @@ mod peer;
 mod room;
 mod sdp;
 
-pub use room::{Event, Room};
+pub use room::{connect, Event, Room, Socket};
+pub use tokio_tungstenite::tungstenite::Message;
 
 /// Samples per second of all sound here, mono.
 pub const RATE: u32 = 48_000;

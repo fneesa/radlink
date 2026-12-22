@@ -83,26 +83,39 @@ impl Room {
     }
 }
 
-struct Signal(WebSocketStream<MaybeTlsStream<TcpStream>>);
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Opens a WebSocket (`ws://` or `wss://`). The error is the status of the answer, if there is one,
+/// and a text for people.
+pub async fn connect(url: &str, token: &str) -> Result<Socket, (Option<u16>, String)> {
+    static TLS: Once = Once::new();
+    TLS.call_once(|| {
+        // Fails if the program has already chosen one, which is as good.
+        #[allow(deprecated)] // the same library as in the gateway
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+    let bad = |e: String| (None, e);
+    let mut request = url.into_client_request().map_err(|e| bad(e.to_string()))?;
+    let access = format!("Bearer {token}").parse().map_err(|_| bad("the token is not valid text".into()))?;
+    request.headers_mut().insert("Authorization", access);
+    match tokio::time::timeout(JOIN, tokio_tungstenite::connect_async(request)).await {
+        Ok(Ok((ws, _))) => Ok(ws),
+        Ok(Err(WsError::Http(r))) => {
+            let code = r.status().as_u16();
+            Err((Some(code), format!("the connection was refused ({code})")))
+        }
+        Ok(Err(e)) => Err(bad(format!("the connection failed: {e}"))),
+        Err(_) => Err(bad("the server does not answer".into())),
+    }
+}
+
+struct Signal(Socket);
 
 impl Signal {
     async fn connect(url: &str, token: &str) -> Res<Self> {
-        static TLS: Once = Once::new();
-        TLS.call_once(|| {
-            // Fails if the program has already chosen one, which is as good.
-            #[allow(deprecated)] // the same library as in the gateway
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        });
         let base = url.trim_end_matches('/').replacen("http", "ws", 1);
         let url = format!("{base}/rtc?auto_subscribe=1&protocol=15&sdk=rust&version={}", env!("CARGO_PKG_VERSION"));
-        let mut request = url.into_client_request().map_err(|e| e.to_string())?;
-        let access = format!("Bearer {token}").parse().map_err(|_| "the access is not valid text")?;
-        request.headers_mut().insert("Authorization", access);
-        match tokio_tungstenite::connect_async(request).await {
-            Ok((ws, _)) => Ok(Self(ws)),
-            Err(WsError::Http(r)) => Err(format!("the voice connection was refused ({})", r.status().as_u16())),
-            Err(e) => Err(format!("the voice connection failed: {e}")),
-        }
+        connect(&url, token).await.map(Self).map_err(|(_, e)| format!("voice: {e}"))
     }
 
     async fn ask(&mut self, m: Ask) -> Res<()> {
@@ -285,7 +298,7 @@ async fn run(
     let start = Instant::now();
     let too_long = "the voice server cannot be reached; are its voice ports open?";
     let signal = tokio::select! {
-        r = tokio::time::timeout(JOIN, Signal::connect(url, token)) => r.map_err(|_| "the voice server does not answer")??,
+        r = Signal::connect(url, token) => r?,
         _ = closed(&mut open) => return Ok(()),
     };
     let mut encoder =

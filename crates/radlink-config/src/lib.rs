@@ -440,6 +440,10 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         if let Err(e) = check_url(&voice.server, "https://", "http://") {
             bad("voice.server".into(), e);
         }
+        // Otherwise nothing that a radio receives would ever reach the group.
+        if !cfg.audio.capture {
+            bad("audio.capture".into(), "must be true for [voice]".into());
+        }
         if voice.radios.is_empty() {
             bad("voice.radios".into(), "at least one radio is required".into());
         }
@@ -538,9 +542,14 @@ mod tests {
 
     const VOICE: &str = "[voice]\nserver = \"https://voice.example.org\"\n[[voice.radios]]\nradio = 1\n";
 
+    fn with_voice() -> String {
+        format!("{SAMPLE}\n{VOICE}").replace("capture = false", "capture = true")
+    }
+
     #[test]
     fn a_radio_in_a_voice_group_only_listens_unless_told_otherwise() {
-        let c = parse(&format!("{SAMPLE}\n{VOICE}")).unwrap();
+        assert!(parse(&format!("{SAMPLE}\n{VOICE}")).is_err(), "nobody would hear it without capture");
+        let c = parse(&with_voice()).unwrap();
         let v = c.voice.unwrap();
         assert_eq!(v.radios, [VoiceRadio { radio: 1, transmit: false, open_dbfs: -45, hang_ms: 600 }]);
         assert!(cfg().voice.is_none());
@@ -548,7 +557,7 @@ mod tests {
 
     #[test]
     fn wrong_voice_settings_are_refused() {
-        let base = || parse(&format!("{SAMPLE}\n{VOICE}")).unwrap();
+        let base = || parse(&with_voice()).unwrap();
         let path = |change: &dyn Fn(&mut VoiceConfig)| {
             let mut c = base();
             change(c.voice.as_mut().unwrap());

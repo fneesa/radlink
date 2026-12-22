@@ -12,8 +12,9 @@ use serde_json::json;
 /// The voice server frees the floor after the same time.
 const PATIENCE: Duration = Duration::from_secs(3);
 const RENEW: Duration = Duration::from_secs(1);
-/// The sound of the holder stops for so long: the radio must not transmit silence.
-const NO_VOICE: Duration = Duration::from_millis(500);
+/// The sound of the holder stops for so long: the radio must not transmit silence. In a pause of
+/// the speech, the app sends only every 400 ms something.
+const NO_VOICE: Duration = Duration::from_secs(1);
 /// What the receiver brings right after an own transmission is still that transmission.
 const TAIL: Duration = Duration::from_millis(300);
 /// First and later waiting time before asking for the room again.
@@ -602,7 +603,7 @@ mod tests {
     #[test]
     fn silence_of_the_holder_unkeys_the_radio() {
         let mut s = Sim::keyed();
-        assert_eq!(s.pass(450, None), []);
+        assert_eq!(s.pass(950, None), []);
         assert_eq!(s.pass(50, None), [Out::Unkey]);
         assert_eq!(s.pass(5_000, None), []);
         assert_eq!(s.on(voice("Post 3")), [key("Post 3")]);

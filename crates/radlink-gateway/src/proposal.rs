@@ -217,6 +217,7 @@ pub mod tests {
     #[test]
     fn a_proposal_cannot_touch_access_or_enable_a_radio() {
         let old = example();
+        let old = old.replace("capture = false", "capture = true");
         for (from, to, word) in [
             ("gateway_id = \"gateway-01\"", "gateway_id = \"other\"", "gateway_id"),
             ("RADLINK_ADMIN_TOKEN", "RADLINK_X_TOKEN", "[auth]"),
