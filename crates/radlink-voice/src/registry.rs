@@ -15,6 +15,8 @@ pub type Id = String;
 
 const VERSION: u32 = 1;
 const MAX_NAME: usize = 40;
+/// Leaves room for the name of the radio.
+const MAX_GATEWAY_NAME: usize = 24;
 const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH: usize = 8;
 const CODE_LIFE: Duration = Duration::from_secs(15 * 60);
@@ -39,6 +41,16 @@ pub struct Device {
     /// SHA-256 of the token. None until the device has joined.
     pub token: Option<String>,
     pub members: BTreeMap<Id, Member>,
+    /// Set for a radio of a gateway that has joined as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<GatewayRadio>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayRadio {
+    pub name: String,
+    /// The number of the radio in the configuration of the gateway.
+    pub radio: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,15 +64,33 @@ struct Stored {
 pub enum JoinError {
     Wrong,
     Blocked,
+    /// A code for a gateway was used for one device, or the other way round.
+    Kind,
     /// The server could not store the result.
     Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    Device(Id),
+    /// The radios of the gateway with this name. New ones start in the group.
+    Gateway {
+        name: String,
+        group: Id,
+    },
+}
+
+struct Code {
+    text: String,
+    made: Instant,
+    target: Target,
 }
 
 pub struct Registry {
     path: PathBuf,
     now: Stored,
-    /// Device, its newest code, and when that was made.
-    codes: HashMap<Id, (String, Instant)>,
+    /// At most one for each device and each gateway.
+    codes: Vec<Code>,
     /// Wrong codes per address, and the time of the last one.
     wrong: HashMap<String, (u32, Instant)>,
 }
@@ -100,6 +130,18 @@ fn clean_name<'a>(name: &str, taken: impl Iterator<Item = &'a str>) -> Result<St
     Ok(name.to_string())
 }
 
+/// A free name as close to `wanted` as possible. The person who enters the code cannot choose another.
+fn fit_name(wanted: &str, taken: &[Device]) -> String {
+    (1..)
+        .map(|n| {
+            let end = if n == 1 { String::new() } else { format!(" {n}") };
+            let start: String = wanted.chars().take(MAX_NAME - end.len()).collect();
+            format!("{}{end}", start.trim_end())
+        })
+        .find(|name| taken.iter().all(|d| d.name.to_lowercase() != name.to_lowercase()))
+        .expect("there is always another number")
+}
+
 fn write(path: &Path, s: &Stored) -> Result<(), String> {
     let bad = |e: String| format!("{}: {e}", path.display());
     let text = serde_json::to_string_pretty(s).map_err(|e| bad(e.to_string()))?;
@@ -126,7 +168,7 @@ impl Registry {
             }
             Err(e) => return Err(bad(e.to_string())),
         };
-        Ok(Self { path: path.into(), now, codes: HashMap::new(), wrong: HashMap::new() })
+        Ok(Self { path: path.into(), now, codes: Vec::new(), wrong: HashMap::new() })
     }
 
     fn change<T>(&mut self, f: impl FnOnce(&mut Stored) -> Result<T, String>) -> Result<T, String> {
@@ -178,7 +220,9 @@ impl Registry {
             } else {
                 Ok(())
             }
-        })
+        })?;
+        self.codes.retain(|c| !matches!(&c.target, Target::Gateway { group, .. } if group == id));
+        Ok(())
     }
 
     pub fn add_device(&mut self, name: &str, groups: &[Id]) -> Result<Id, String> {
@@ -189,7 +233,7 @@ impl Registry {
             }
             let members = groups.iter().map(|g| (g.clone(), Member { may_speak: true })).collect();
             let id = format!("d-{}", hex(&random::<8>()));
-            s.devices.push(Device { id: id.clone(), name, token: None, members });
+            s.devices.push(Device { id: id.clone(), name, token: None, members, gateway: None });
             Ok(id)
         })
     }
@@ -204,7 +248,7 @@ impl Registry {
                 Ok(())
             }
         })?;
-        self.codes.remove(id);
+        self.codes.retain(|c| c.target != Target::Device(id.into()));
         Ok(())
     }
 
@@ -225,39 +269,108 @@ impl Registry {
     /// Replaces an earlier code of the device. Its token stays valid until the new code is used.
     pub fn new_code(&mut self, device: &str, now: Instant) -> Result<String, String> {
         self.device(device).ok_or("no such device")?;
-        let code = random_code();
-        self.codes.insert(device.into(), (code.clone(), now));
-        Ok(code)
+        let target = Target::Device(device.into());
+        self.codes.retain(|c| c.target != target);
+        Ok(self.add_code(target, now))
     }
 
-    /// Exchanges a code for the token of the device.
-    pub fn join(&mut self, code: &str, address: &str, now: Instant) -> Result<(Id, String), JoinError> {
+    /// A code for all radios of a gateway. A gateway that has joined before is known by its name.
+    pub fn new_gateway_code(&mut self, name: &str, group: &str, now: Instant) -> Result<String, String> {
+        let name = clean_name(name, std::iter::empty())?;
+        if name.chars().count() > MAX_GATEWAY_NAME {
+            return Err(format!("the name of a gateway has 1 to {MAX_GATEWAY_NAME} characters"));
+        }
+        self.group(group).ok_or("no such group")?;
+        let same = |other: &str| other.to_lowercase() == name.to_lowercase();
+        self.codes.retain(|c| !matches!(&c.target, Target::Gateway { name, .. } if same(name)));
+        let known = self.now.devices.iter().filter_map(|d| d.gateway.as_ref()).find(|g| same(&g.name));
+        let name = known.map_or(name.clone(), |g| g.name.clone());
+        Ok(self.add_code(Target::Gateway { name, group: group.into() }, now))
+    }
+
+    fn add_code(&mut self, target: Target, now: Instant) -> String {
+        let text = random_code();
+        self.codes.push(Code { text: text.clone(), made: now, target });
+        text
+    }
+
+    /// The position of a valid code. Counts wrong ones.
+    fn find_code(&mut self, code: &str, address: &str, now: Instant) -> Result<usize, JoinError> {
         let age = |t: Instant| now.saturating_duration_since(t);
         self.wrong.retain(|_, (_, last)| age(*last) < BLOCK);
-        self.codes.retain(|_, (_, made)| age(*made) < CODE_LIFE);
+        self.codes.retain(|c| age(c.made) < CODE_LIFE);
         if self.wrong.get(address).is_some_and(|(n, _)| *n >= MAX_WRONG) {
             return Err(JoinError::Blocked);
         }
         let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
-        let Some(id) = self.codes.iter().find(|(_, (c, _))| *c == code).map(|(id, _)| id.clone()) else {
+        self.codes.iter().position(|c| c.text == code).ok_or_else(|| {
             let w = self.wrong.entry(address.into()).or_insert((0, now));
             *w = (w.0 + 1, now);
-            return Err(JoinError::Wrong);
-        };
-        let token = hex(&random::<32>());
-        let hash = hash_token(&token);
-        let stored = self.change(|s| {
-            let d = s.devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
-            d.token = Some(hash);
-            Ok(())
-        });
-        if let Err(e) = stored {
+            JoinError::Wrong
+        })
+    }
+
+    /// Stores a change that a code allows, and uses the code up.
+    fn redeem<T>(&mut self, code: usize, f: impl FnOnce(&mut Stored) -> Result<T, String>) -> Result<T, JoinError> {
+        let result = self.change(f).map_err(|e| {
             // The code stays valid, so the person can try again.
             eprintln!("a device could not join: {e}");
-            return Err(JoinError::Failed);
-        }
-        self.codes.remove(&id);
-        Ok((id, token))
+            JoinError::Failed
+        })?;
+        self.codes.remove(code);
+        Ok(result)
+    }
+
+    /// Exchanges a code for the token of the device.
+    pub fn join(&mut self, code: &str, address: &str, now: Instant) -> Result<(Id, String), JoinError> {
+        let code = self.find_code(code, address, now)?;
+        let Target::Device(id) = self.codes[code].target.clone() else { return Err(JoinError::Kind) };
+        let token = hex(&random::<32>());
+        let hash = hash_token(&token);
+        self.redeem(code, |s| {
+            let d = s.devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
+            d.token = Some(hash);
+            Ok((id, token))
+        })
+    }
+
+    /// Exchanges a code for a device and a token for each radio (number and name) of a gateway. A
+    /// radio that has joined before stays the same device, with the name and groups it has here.
+    pub fn join_gateway(
+        &mut self,
+        code: &str,
+        radios: &[(u8, String)],
+        address: &str,
+        now: Instant,
+    ) -> Result<Vec<(u8, Id, String)>, JoinError> {
+        let code = self.find_code(code, address, now)?;
+        let Target::Gateway { name, group } = self.codes[code].target.clone() else { return Err(JoinError::Kind) };
+        self.redeem(code, |s| {
+            let mut made = Vec::new();
+            for (radio, called) in radios {
+                let token = hex(&random::<32>());
+                let hash = Some(hash_token(&token));
+                let place = Some(GatewayRadio { name: name.clone(), radio: *radio });
+                let id = if let Some(d) = s.devices.iter_mut().find(|d| d.gateway == place) {
+                    d.token = hash;
+                    d.id.clone()
+                } else {
+                    let called: String = called.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    let called = if called.trim().is_empty() { format!("Radio {radio}") } else { called };
+                    let id = format!("d-{}", hex(&random::<8>()));
+                    s.devices.push(Device {
+                        id: id.clone(),
+                        name: fit_name(&format!("{name} {}", called.trim()), &s.devices),
+                        token: hash,
+                        members: [(group.clone(), Member { may_speak: true })].into(),
+                        gateway: place,
+                    });
+                    id
+                };
+                made.push((*radio, id, token));
+            }
+            Ok(made)
+        })
     }
 
     /// Tokens are random, so comparing their hashes does not need constant time.
@@ -418,5 +531,137 @@ mod tests {
         r.add_group("Pos Jaga Ä1").unwrap();
         assert!(r.add_group("Pos Jaga Ä1").is_err());
         assert!(r.add_device("b", &["no such group".into()]).is_err());
+    }
+
+    fn radios(names: &[&str]) -> Vec<(u8, String)> {
+        (1..).zip(names.iter().map(|n| n.to_string())).collect()
+    }
+
+    fn names(r: &Registry) -> Vec<&str> {
+        r.devices().iter().map(|d| d.name.as_str()).collect()
+    }
+
+    #[test]
+    fn one_code_makes_a_device_for_each_radio_of_a_gateway() {
+        let (_d, p, mut r) = new("reg-gateway");
+        let t = Instant::now();
+        let ops = r.add_group("Operations").unwrap();
+        let code = r.new_gateway_code(" Site 1 ", &ops, t).unwrap();
+        let made = r.join_gateway(&code, &radios(&["Radio VHF", "Radio UHF"]), "x", t).unwrap();
+        assert_eq!(names(&r), ["Site 1 Radio VHF", "Site 1 Radio UHF"]);
+        let r2 = Registry::open(&p).unwrap();
+        for (n, (radio, id, token)) in (1..).zip(&made) {
+            assert_eq!(*radio, n);
+            assert_eq!(r2.identify(token).as_ref(), Some(id), "after a restart, too");
+            assert_eq!(r2.member(&ops, id), Some(Member { may_speak: true }));
+            assert_eq!(r2.device(id).unwrap().gateway, Some(GatewayRadio { name: "Site 1".into(), radio: n }));
+        }
+        assert_ne!(made[0].2, made[1].2);
+        assert_eq!(r.join_gateway(&code, &radios(&["Radio VHF"]), "x", t).unwrap_err(), JoinError::Wrong, "once");
+        let code = r.new_gateway_code("Site 1", &ops, t).unwrap();
+        let late = r.join_gateway(&code, &radios(&["Radio VHF"]), "x", t + 15 * MINUTE);
+        assert_eq!(late.unwrap_err(), JoinError::Wrong);
+    }
+
+    #[test]
+    fn a_gateway_that_joins_again_keeps_its_devices() {
+        let (_d, _, mut r) = new("reg-gateway-again");
+        let t = Instant::now();
+        let (ops, shop) = (r.add_group("Operations").unwrap(), r.add_group("Workshop").unwrap());
+        let join = |r: &mut Registry, name: &str, group: &str, list: &[&str]| {
+            let code = r.new_gateway_code(name, group, t).unwrap();
+            r.join_gateway(&code, &radios(list), "x", t).unwrap()
+        };
+        let first = join(&mut r, "Site 1", &ops, &["Radio VHF"]);
+        let other = join(&mut r, "Site 2", &ops, &["Radio VHF"]);
+        r.set_member(&ops, &first[0].1, None).unwrap();
+        r.set_member(&shop, &first[0].1, Some(Member { may_speak: false })).unwrap();
+
+        let again = join(&mut r, "site 1", &ops, &["Renamed", "Radio UHF"]);
+        assert_eq!(again[0].1, first[0].1);
+        assert!(r.identify(&first[0].2).is_none() && r.identify(&again[0].2).is_some(), "only the new token counts");
+        assert_eq!(r.member(&shop, &first[0].1), Some(Member { may_speak: false }));
+        assert!(r.member(&ops, &first[0].1).is_none(), "what the administrator has chosen stays");
+        assert!(r.member(&ops, &again[1].1).is_some());
+        assert_eq!(names(&r), ["Site 1 Radio VHF", "Site 2 Radio VHF", "Site 1 Radio UHF"]);
+        assert!(r.identify(&other[0].2).is_some());
+    }
+
+    #[test]
+    fn a_name_that_does_not_fit_is_made_to_fit() {
+        let (_d, _, mut r) = new("reg-gateway-names");
+        let t = Instant::now();
+        let ops = r.add_group("Operations").unwrap();
+        r.add_device("Site 1 Radio VHF", &[]).unwrap();
+        let code = r.new_gateway_code("Site 1", &ops, t).unwrap();
+        let long = "ä".repeat(60);
+        let list = radios(&["Radio VHF", "Radio VHF", &long, &long, "  ", "a\nb"]);
+        r.join_gateway(&code, &list, "x", t).unwrap();
+        let names = names(&r);
+        assert_eq!(names[1..3], ["Site 1 Radio VHF 2", "Site 1 Radio VHF 3"]);
+        assert_eq!(names[3], format!("Site 1 {}", "ä".repeat(33)));
+        assert_eq!(names[4], format!("Site 1 {} 2", "ä".repeat(31)));
+        assert_eq!(names[5..], ["Site 1 Radio 5", "Site 1 a b"]);
+        for bad in ["", " ", "a\nb", &"x".repeat(25)] {
+            assert!(r.new_gateway_code(bad, &ops, t).is_err(), "{bad:?}");
+        }
+        assert!(r.new_gateway_code("Site 2", "no such group", t).is_err());
+    }
+
+    #[test]
+    fn a_code_of_the_wrong_kind_says_so_and_stays_valid() {
+        let (_d, _, mut r) = new("reg-gateway-kind");
+        let t = Instant::now();
+        let ops = r.add_group("Operations").unwrap();
+        let phone = r.add_device("Post 3", &[]).unwrap();
+        let (for_phone, for_gateway) = (r.new_code(&phone, t).unwrap(), r.new_gateway_code("Site 1", &ops, t).unwrap());
+        for _ in 0..6 {
+            assert_eq!(r.join(&for_gateway, "x", t).unwrap_err(), JoinError::Kind);
+            assert_eq!(r.join_gateway(&for_phone, &radios(&["a"]), "x", t).unwrap_err(), JoinError::Kind);
+        }
+        r.join(&for_phone, "x", t).unwrap();
+        r.join_gateway(&for_gateway, &radios(&["a"]), "x", t).unwrap();
+    }
+
+    #[test]
+    fn only_the_newest_code_of_a_gateway_counts_and_none_without_its_group() {
+        let (_d, _, mut r) = new("reg-gateway-codes");
+        let t = Instant::now();
+        let ops = r.add_group("Operations").unwrap();
+        let old = r.new_gateway_code("Site 1", &ops, t).unwrap();
+        let other = r.new_gateway_code("Site 2", &ops, t).unwrap();
+        let new = r.new_gateway_code("SITE 1", &ops, t).unwrap();
+        assert_eq!(r.join_gateway(&old, &radios(&["a"]), "x", t).unwrap_err(), JoinError::Wrong);
+        r.join_gateway(&other, &radios(&["a"]), "x", t).unwrap();
+        r.remove_group(&ops).unwrap();
+        assert_eq!(r.join_gateway(&new, &radios(&["a"]), "x", t).unwrap_err(), JoinError::Wrong);
+    }
+
+    #[test]
+    fn wrong_gateway_codes_block_an_address_and_a_failed_write_uses_no_code() {
+        let (d, _, mut r) = new("reg-gateway-write");
+        let t = Instant::now();
+        let ops = r.add_group("Operations").unwrap();
+        let code = r.new_gateway_code("Site 1", &ops, t).unwrap();
+        for _ in 0..5 {
+            assert_eq!(r.join_gateway("AAAAAAAA", &radios(&["a"]), "bad", t).unwrap_err(), JoinError::Wrong);
+        }
+        assert_eq!(r.join_gateway(&code, &radios(&["a"]), "bad", t).unwrap_err(), JoinError::Blocked);
+        std::fs::remove_dir_all(&d.0).unwrap();
+        assert_eq!(r.join_gateway(&code, &radios(&["a", "b"]), "x", t).unwrap_err(), JoinError::Failed);
+        assert!(r.devices().is_empty());
+        std::fs::create_dir_all(&d.0).unwrap();
+        assert_eq!(r.join_gateway(&code, &radios(&["a", "b"]), "x", t).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_file_from_before_gateways_is_read_and_devices_are_written_as_before() {
+        let (_d, p, _) = new("reg-gateway-old");
+        let old = r#"{"version":1,"groups":[],"devices":[{"id":"d-1","name":"Post 3","token":null,"members":{}}]}"#;
+        std::fs::write(&p, old).unwrap();
+        let mut r = Registry::open(&p).unwrap();
+        assert_eq!(r.device("d-1").unwrap().gateway, None);
+        r.add_group("Operations").unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("gateway"));
     }
 }

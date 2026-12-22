@@ -247,14 +247,24 @@ struct Join {
     code: String,
 }
 
+fn not_joined(e: JoinError, wrong_kind: &str) -> ApiError {
+    let (status, text) = match e {
+        JoinError::Wrong => (StatusCode::FORBIDDEN, "this code is wrong or no longer valid"),
+        JoinError::Blocked => (StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; wait 15 minutes"),
+        JoinError::Kind => (StatusCode::CONFLICT, wrong_kind),
+        JoinError::Failed => (StatusCode::SERVICE_UNAVAILABLE, "the server cannot store this now"),
+    };
+    ApiError(status, text.into())
+}
+
 async fn join(State(app): State<App>, headers: HeaderMap, ext: Extensions, Json(req): Json<Join>) -> ApiResult {
     let address = app.address(&headers, &ext);
     let mut core = lock(&app.core);
-    let (id, token) = core.hub.registry.join(&req.code, &address, Instant::now()).map_err(|e| match e {
-        JoinError::Wrong => ApiError(StatusCode::FORBIDDEN, "this code is wrong or no longer valid".into()),
-        JoinError::Blocked => ApiError(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; wait 15 minutes".into()),
-        JoinError::Failed => ApiError(StatusCode::SERVICE_UNAVAILABLE, "the server cannot store this now".into()),
-    })?;
+    let (id, token) = core
+        .hub
+        .registry
+        .join(&req.code, &address, Instant::now())
+        .map_err(|e| not_joined(e, "this code is for a gateway; enter it on the dashboard of the gateway"))?;
     let name = core.hub.registry.device(&id).map(|d| d.name.clone()).unwrap_or_default();
     // A device that joined before with another token has to use the new one.
     let out = core.hub.drop_device(&id, Instant::now());
