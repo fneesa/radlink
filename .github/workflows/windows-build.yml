@@ -103,6 +103,9 @@ jobs:
 
   build:
     runs-on: windows-latest
+    env:
+      # The assembly of a crypto library, without the assembler that it is made with.
+      AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,6 +1,6 @@
 # What the voice server stores
 
-For whoever runs the server, to inform the people who use it. This is a description of the software, not legal advice; check the rules that apply to you, including the licence for your radio frequencies once radios are connected.
+For whoever runs the server, to inform the people who use it. This is a description of the software, not legal advice; check the rules that apply to you, including the licence for your radio frequencies if radios are connected.
 
 | What | Where | How long |
 |---|---|---|
@@ -11,6 +11,8 @@ For whoever runs the server, to inform the people who use it. This is a descript
 | When a device was last connected | Memory | Until a restart |
 
 **No voice is stored.** It is encrypted between each device and the server, and decrypted in the server so that it can be passed on. There is no end-to-end encryption, because a radio gateway has to hear the voice.
+
+If a radio on a gateway is in a group, the group hears everybody who talks on that radio channel, also people who do not know the group. Tell them. The log then shows the name of the radio, not of the person; the audit log of the gateway names who made the radio transmit.
 
 A device name can identify a person. Name devices after posts or vehicles if that is enough.
 

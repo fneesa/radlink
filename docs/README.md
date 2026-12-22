@@ -1,6 +1,6 @@
 # RADLINK Documentation
 
-One repo, three product lines (decisions G-01..G-08). Flow: a radio is configured in **Programming**, then pointed at the **Gateway**. **Voice** connects PoC handhelds and phones; the gateway will join its groups.
+One repo, three product lines (decisions G-01..G-08). Flow: a radio is configured in **Programming**, then pointed at the **Gateway**. **Voice** connects PoC handhelds and phones, and the radios of a gateway can be members of its groups.
 
 ## Programming (configure radios; Windows desktop + web on Linux/Windows)
 Status: stage 1 is built and tested only with mocks and build checks; it has not been run with a real cable or radio.
@@ -23,12 +23,13 @@ Status: stage 1 (logic + mocks + a simulated server). No hardware integration.
 | [SECURITY](gateway/SECURITY.md) | Threat model, credentials, network deployment, audit log |
 | [INSTALL](gateway/INSTALL.md) | Windows, Linux, Proxmox VM or container; choosing sound cards |
 | [OPERATIONS](gateway/OPERATIONS.md) | Install as a service on Linux and Windows, update, backup, recovery |
+| [VOICE](gateway/VOICE.md) | Radios as members of voice groups, together with PoC handhelds and phones |
 | [CENTRAL](gateway/CENTRAL.md) | Several gateways on one page, configuration proposals, messages about problems |
 | [AUDIT-2026-12-22](gateway/AUDIT-2026-12-22.md) | Technical audit follow-up: what was confirmed, fixed and left open |
 | [HARDWARE-VERIFICATION](gateway/HARDWARE-VERIFICATION.md) | Stage 0 audit: facts, assumptions, blockers |
 
 ## Voice (app for Android PoC handhelds and phones; server on Linux)
-Status: tested with emulators and a real LiveKit. No real handheld yet, and no connection to the gateway yet.
+Status: tested with emulators and a real LiveKit. No real handheld yet.
 
 | Document | Contents |
 |---|---|

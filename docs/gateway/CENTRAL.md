@@ -73,7 +73,7 @@ The command shows what would change and asks before it writes. The previous file
 
 - **Conflict:** if the gateway's configuration was changed after the proposal was made, the proposal is refused. Load the current one in the overview and propose again.
 - Only the newest proposal counts.
-- `gateway_id`, `[auth]`, `[network]`, `[archive]` and `[alerts]` can only be changed on the gateway.
+- `gateway_id`, `[auth]`, `[network]`, `[archive]`, `[alerts]` and `[voice]` can only be changed on the gateway.
 
 ## Messages about problems
 

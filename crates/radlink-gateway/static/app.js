@@ -46,10 +46,20 @@ async function refresh() {
     hb.append(el('div', 'central archive: ' + t + (a.gap ? ' · records are missing' : ''), a.ok ? 'ok' : 'err'));
   }
   hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
+  voice(d.radios);
   slots(d.radios);
   tones(await api('/api/tone'));
   events('incidents', await api('/api/incidents'));
   events('audit', await api('/api/audit'));
+}
+function voice(radios) {
+  const members = radios.filter((r) => r.voice);
+  $('voicecard').hidden = !members.length;
+  $('voice').replaceChildren(...members.flatMap(({ name, voice: v }) => {
+    const t = [name, v.group, v.state, v.speaker && v.speaker + ' is speaking', !v.transmit && 'does not transmit the group'];
+    const line = el('div', t.filter(Boolean).join(' · '), ['connected', 'speaking', 'transmitting'].includes(v.state) ? 'ok' : 'err');
+    return v.problem ? [line, el('div', v.problem, 'muted')] : [line];
+  }));
 }
 function tones(r) {
   if (!r.ok) return;

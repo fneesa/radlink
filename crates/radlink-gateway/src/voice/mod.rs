@@ -11,6 +11,7 @@ mod member;
 mod sound;
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -137,7 +138,7 @@ async fn next_event(room: &mut Option<(Room, mpsc::Receiver<Event>)>) -> Event {
 impl Link {
     fn show(&mut self, state: Option<&'static str>) {
         let s = self.member.status();
-        let problem = s.problem.or_else(|| self.problem.clone());
+        let problem = self.problem.clone().or(s.problem);
         let new = View { state: state.unwrap_or(s.state), group: s.group, speaker: s.speaker, problem };
         let mut v = lock(&self.view);
         if let Some(p) = new.problem.as_ref().filter(|p| v.problem.as_ref() != Some(p)) {
@@ -152,14 +153,20 @@ impl Link {
         let mut refused: Option<(String, Instant)> = None;
         loop {
             // Read again each time: joining needs no restart of the gateway.
-            let token = std::fs::read_to_string(&file).unwrap_or_default().trim().to_string();
-            if token.is_empty() {
-                let radio = self.radio.radio;
-                self.problem = Some(format!("not joined yet; run radlink-gateway --join-voice {radio} <code>"));
-                self.show(Some("not joined"));
-                tokio::time::sleep(LOOK).await;
-                continue;
-            }
+            let token = match std::fs::read_to_string(&file) {
+                Ok(t) => t.trim().to_string(),
+                Err(e) => {
+                    self.problem = Some(match e.kind() {
+                        ErrorKind::NotFound => {
+                            format!("not joined yet; run radlink-gateway --join-voice {} <code>", self.radio.radio)
+                        }
+                        _ => format!("cannot read {}: {e}", file.display()),
+                    });
+                    self.show(Some("not joined"));
+                    tokio::time::sleep(LOOK).await;
+                    continue;
+                }
+            };
             if refused.as_ref().is_some_and(|(t, at)| *t == token && at.elapsed() < REFUSED) {
                 tokio::time::sleep(LOOK).await;
                 continue;
@@ -185,6 +192,7 @@ impl Link {
     async fn session(&mut self, socket: &mut Socket) -> String {
         // From before; nobody wants to hear that now.
         while self.blocks.try_recv().is_ok() {}
+        self.problem = None;
         let mut heard = Instant::now();
         let mut tick = tokio::time::interval(TICK);
         let mut out = self.member.handle(In::Connected, heard);
@@ -346,6 +354,21 @@ fn token_file(config: &Path, radio: u8) -> PathBuf {
     config.with_file_name(format!("voice-{radio}.token"))
 }
 
+/// Whoever may read the configuration as the owner or the group may read the token: the installer
+/// lets the service read it through the group. Nobody else may.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn protect(config: &Path, file: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+        let c = std::fs::metadata(config)?;
+        // The group first: it must not get in before it is the right one.
+        chown(file, None, Some(c.gid()))?;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600 | (c.mode() & 0o040)))?;
+    }
+    Ok(())
+}
+
 /// Exchanges a join code for the token of a radio. Blocks.
 pub fn join(config: &Path, radio: &str, code: &str) -> Result<String, String> {
     let text = std::fs::read_to_string(config).map_err(|e| format!("cannot read {}: {e}", config.display()))?;
@@ -368,6 +391,7 @@ pub fn join(config: &Path, radio: &str, code: &str) -> Result<String, String> {
     let file = token_file(config, radio);
     // The code is used up now, so the owner has to know what to do next.
     radlink_service::write_private(&file, token.as_bytes())
+        .and_then(|()| protect(config, &file))
         .map_err(|e| format!("cannot write {}: {e}; get a new code and try again", file.display()))?;
     Ok(format!(
         "Radio {radio} is \"{}\" on {} now. A running gateway uses it within seconds.",
@@ -487,8 +511,15 @@ mod tests {
         assert!(std::fs::read_to_string(&file).unwrap().len() >= 32);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+            let meta = |p: &Path| std::fs::metadata(p).map(|m| (m.mode() & 0o777, m.gid())).unwrap();
+            // The installer lets the group of the service read the configuration.
+            for (of_config, expected) in [(0o600, 0o600), (0o644, 0o640), (0o640, 0o640)] {
+                mode(&config, of_config);
+                protect(&config, &file).unwrap();
+                assert_eq!(meta(&file), (expected, meta(&config).1));
+            }
         }
         assert!(join_as(&config, "1", &code).await.is_err(), "a code works once");
         assert!(file.exists(), "a failure keeps the old token");
@@ -635,6 +666,30 @@ mod tests {
             eprintln!("skipped: RADLINK_TEST_LIVEKIT is not set");
         }
         url
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn joining_needs_no_restart_not_even_after_a_removal() {
+        let s = Server::start("again", "http://127.0.0.1:9").await;
+        let config = s.config();
+        let voice = radlink_config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap().voice.unwrap();
+        let mut app = app_with(|_| {});
+        let file = token_file(&config, 1);
+        std::fs::create_dir(&file).unwrap();
+        app.voice = Arc::new(start(&voice, &config, &app.core));
+        let problem = |text: &'static str| move |v: &Value| v["problem"].as_str().is_some_and(|p| p.contains(text));
+        until(&app, 1, problem("cannot read")).await;
+        std::fs::remove_dir(&file).unwrap();
+        until(&app, 5, problem("--join-voice 1")).await;
+
+        let device = s.device("Radio VHF", &[]).await;
+        join_as(&config, "1", &s.code(&device).await).await.unwrap();
+        until(&app, 5, |v| v["state"] == "no group").await;
+        s.admin("DELETE", &format!("/api/devices/{device}"), json!({})).await;
+        until(&app, 5, problem("join again")).await;
+        let device = s.device("Radio VHF", &[]).await;
+        join_as(&config, "1", &s.code(&device).await).await.unwrap();
+        until(&app, 5, |v| v["state"] == "no group").await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

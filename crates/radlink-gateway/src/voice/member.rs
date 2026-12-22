@@ -540,7 +540,7 @@ mod tests {
         let mut s = Sim::speaking(false);
         let renew = Out::Send(json!({ "type": "floor_renew", "id": 10 }).to_string());
         for _ in 0..5 {
-            assert_eq!(s.pass(1_000, None), [renew.clone()]);
+            assert_eq!(s.pass(1_000, None), std::slice::from_ref(&renew));
             s.on(In::Server(FromServer::Renewed { id: 10 }));
         }
         let out = s.pass(3_000, None);
