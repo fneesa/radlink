@@ -18,7 +18,10 @@ fi
 getent passwd radlink >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin radlink
 # For a PTT through a USB serial adapter. The name of the group depends on the distribution.
 for g in dialout uucp; do
-    if getent group "$g" >/dev/null; then usermod -aG "$g" radlink; fi
+    if getent group "$g" >/dev/null; then
+        usermod -aG "$g" radlink
+        break
+    fi
 done
 install -d -m 0750 -o root -g radlink /etc/radlink
 if [ -e /usr/local/bin/radlink-gateway ]; then
