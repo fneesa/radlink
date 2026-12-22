@@ -38,6 +38,8 @@ Start-Service RadlinkGateway
 
 The gateway never guesses. If it is not certain which card belongs to which radio, it says so in the dashboard and that radio stays silent, because the wrong card could key the other radio.
 
+To let a radio transmit, continue with [Keying a radio](PTT.md) when the sound works.
+
 ## Linux
 
 ```bash
@@ -104,4 +106,5 @@ For permanent access put a TLS proxy in front; see [Security](SECURITY.md).
 | Windows | Installer and service on Windows Server 2025 without a sound card. Detection on Windows only with made-up device lists |
 | Linux, Proxmox VM | Debian 13 as a KVM guest, the kind of VM Proxmox runs, with four emulated cards: detection, setup, two radios on one stereo card, capture |
 | Proxmox container | **Not yet on a real Proxmox host.** The script was checked against the Proxmox VE manual and run with stand-ins for `pct` and `pveam` |
+| PTT adapter | An emulated FTDI adapter in the same kind of VM: keying, stopping, crash, unplugging. **Not yet a real one**, and not on Windows |
 | Real sound cards, USB or PCI passthrough | **Not yet** |

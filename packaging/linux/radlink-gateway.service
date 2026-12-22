@@ -33,7 +33,11 @@ MemoryDenyWriteExecute=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 DevicePolicy=closed
-DeviceAllow=char-alsa rw
+# Sound cards (116), and USB serial adapters for PTT (188 ttyUSB, 166 ttyACM). By number, so that a
+# device works that is plugged in for the first time while the service runs.
+DeviceAllow=char-116 rw
+DeviceAllow=char-188 rw
+DeviceAllow=char-166 rw
 
 [Install]
 WantedBy=multi-user.target

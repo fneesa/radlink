@@ -238,7 +238,7 @@ pub struct NetworkConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioConfig {
-    /// Opens capture streams to measure levels. Playback is never opened by the gateway.
+    /// Opens capture streams to measure levels. Needed for `[voice]`, which also plays to radios.
     #[serde(default)]
     pub capture: bool,
 }

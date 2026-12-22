@@ -40,7 +40,7 @@ Name: custom; Description: "Custom"; Flags: iscustom
 
 [Components]
 Name: programming; Description: "Programming: detect USB programming cables"; Types: full programming
-Name: gateway; Description: "Gateway: Windows service with a web dashboard (simulation only)"; Types: full gateway
+Name: gateway; Description: "Gateway: Windows service with a web dashboard (not tested with a real radio)"; Types: full gateway
 
 [Tasks]
 Name: startservice; Description: "Start the gateway now (only this computer can reach it)"; Components: gateway

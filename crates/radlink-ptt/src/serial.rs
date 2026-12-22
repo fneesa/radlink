@@ -57,10 +57,14 @@ fn protect(port: &serial2::SerialPort) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows opens a port only once and lowers the lines when it is closed.
+/// Windows opens a port only once and lowers the lines when it is closed. Without flow control it
+/// also lowers them when it is opened.
 #[cfg(not(unix))]
 fn open(port: &str) -> io::Result<serial2::SerialPort> {
-    serial2::SerialPort::open(port, serial2::KeepSettings)
+    serial2::SerialPort::open(port, |mut s: serial2::Settings| {
+        s.set_flow_control(serial2::FlowControl::None);
+        Ok(s)
+    })
 }
 
 #[cfg(not(unix))]

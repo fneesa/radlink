@@ -25,7 +25,7 @@ async function refresh() {
   const tb = $('radios'); tb.replaceChildren();
   for (const r of d.radios) {
     const tr = el('tr');
-    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, audioText(r.audio), r.ptt + (r.ptt_physical ? ' (real)' : ' (simulated)') + (r.ptt_problem ? ' · ' + r.ptt_problem : '')]) tr.append(el('td', String(v)));
+    for (const v of [r.id, r.name, r.band, r.model, r.compat_status, audioText(r.audio) + (r.audio.playback ? ' · playback ' + r.audio.playback : ''), r.ptt + (r.ptt_physical ? ' (real)' : ' (simulated)') + (r.ptt_problem ? ' · ' + r.ptt_problem : '')]) tr.append(el('td', String(v)));
     const td = el('td');
     const tx = el('button', 'TX'); tx.onclick = () => { if (!r.ptt_physical || confirm(r.name + ' will really transmit, without sound, until you press Release. Continue?')) act('/api/tx/request', { radio: r.id }); };
     const rel = el('button', 'Release'); rel.onclick = () => act('/api/tx/release', { radio: r.id });

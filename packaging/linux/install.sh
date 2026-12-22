@@ -16,6 +16,10 @@ if ldd "$here/radlink-gateway" | grep 'not found' >&2; then
 fi
 
 getent passwd radlink >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin radlink
+# For a PTT through a USB serial adapter. The name of the group depends on the distribution.
+for g in dialout uucp; do
+    if getent group "$g" >/dev/null; then usermod -aG "$g" radlink; fi
+done
 install -d -m 0750 -o root -g radlink /etc/radlink
 if [ -e /usr/local/bin/radlink-gateway ]; then
     cp -p /usr/local/bin/radlink-gateway /usr/local/bin/radlink-gateway.previous
@@ -37,4 +41,5 @@ systemctl daemon-reload
 echo "Installed. Next, choose the sound cards and start the gateway:"
 echo "  radlink-gateway --setup-audio --config /etc/radlink/gateway.toml"
 echo "  systemctl enable --now radlink-gateway"
+echo "To let a radio transmit, see docs/gateway/PTT.md at https://github.com/fneesa/radlink"
 echo "The generated tokens are in /etc/radlink/gateway.env (readable by root only)."

@@ -33,7 +33,7 @@ Per SCOM FC10 PRO radio (and DSR as an evaluation target). Nothing is filled in 
 | 1 | Hardware revision and firmware | UNVERIFIED |
 | 2 | Accessory connector type and pinout (MIC, SPK, PTT, GND) | UNVERIFIED |
 | 3 | Audio output level (speaker/line) and input level (mic), impedance | UNVERIFIED |
-| 4 | PTT method and electrical limits (voltage/current) of the interface | UNVERIFIED |
+| 4 | PTT method and electrical limits (voltage/current) of the interface | UNVERIFIED. The gateway supports USB serial adapters, see [PTT](PTT.md) |
 | 5 | Is isolation/attenuation needed between the soundcard and the radio? | UNVERIFIED |
 | 6 | Is there a programming/control protocol? (decides automatic vs manual tone path) | UNVERIFIED |
 | 7 | VOX/squelch behaviour for RX detection | UNVERIFIED |

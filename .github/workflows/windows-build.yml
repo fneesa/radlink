@@ -272,6 +272,6 @@ jobs:
           # By version, in case an older run finishes later.
           make_latest: legacy
           body: |
-            Automatic release of ${{ github.sha }}. Simulation only: this version does not key a radio.
+            Automatic release of ${{ github.sha }}. Not tested with a real radio. Without a configured PTT adapter, transmitting is only simulated.
             Installed copies on Windows update by themselves. For a first installation, download `radlink-setup-x64.exe`.
           files: dist/*

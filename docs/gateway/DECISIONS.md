@@ -1,6 +1,6 @@
 # Decisions — Gateway Product Line
 
-Status: the software is in place, but there is no hardware integration: PTT is simulated. Updated: 2026-12-22.
+Status: the software is in place, but no hardware has been tested. Updated: 2026-12-23.
 
 ## Locked decisions from the project owner
 
@@ -13,7 +13,8 @@ Status: the software is in place, but there is no hardware integration: PTT is s
 | G-05 | The repo and the application use **English** (code, comments, UI text, docs). | Owner |
 | G-06 | The project is licensed under **Apache-2.0** (2026-12-22). | Owner |
 | G-07 | A third product line, **Voice**: an own app for Android PoC handhelds and phones, with a self-hosted LiveKit for the sound (2026-12-22). This replaces "no WebRTC" below for this line only; still no SIP and no PBX. | Owner |
-| G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Built, with simulated transmission: [VOICE](VOICE.md). | Owner |
+| G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Built: [VOICE](VOICE.md). | Owner |
+| G-09 | The PTT goes through a USB serial adapter (RTS or DTR) (2026-12-23). Built, not tested with hardware: [PTT](PTT.md). | Owner |
 
 ## Decisions from the Gateway master prompt (baseline)
 
@@ -24,7 +25,7 @@ Rust; Tokio; Axum; CPAL audio (ALSA on Linux); PostgreSQL for configuration/prof
 The master prompt targets Linux/Debian. G-03 extends that to Windows:
 
 1. **Audio**: CPAL supports Windows (WASAPI) and Linux (ALSA). One code base is possible, but stable device identification differs per OS (Linux: by-path/USB serial; Windows: endpoint ID). *(Done 2026-12-22, see [INSTALL](INSTALL.md#sound-cards).)*
-2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same, the implementation is per OS. The PTT method is unverified for the FC10 PRO.
+2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same on both. *(Serial since 2026-12-23, G-09.)* The connector of the FC10 PRO is unverified.
 3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping. *(Done 2026-12-22.)*
 4. **PostgreSQL**: *(Decided 2026-12-22.)* Local first on both systems: configuration is a file and the audit log a local file. PostgreSQL is an optional central archive, never needed to operate a radio, so Windows needs no database.
    **Updates on Windows** *(2026-12-22, owner)*: installed copies update themselves from every release, and every change on `main` is a release. An own Ed25519 key signs the update description, because the installer has no code-signing certificate and runs as SYSTEM. Linux is updated by hand.
@@ -46,7 +47,9 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows:
 
 | Topic | Decision | Reason |
 |---|---|---|
-| PTT | `PttLine` is the interface; only a simulated implementation exists. A physical method or `controlled_bridge` is refused at start | A mock must never be mistaken for hardware |
+| PTT | `PttLine` is the interface, with a simulated and a serial implementation. Without its adapter, a radio with a physical PTT is not usable; it is never simulated instead. `controlled_bridge` is refused at start | A mock must never be mistaken for hardware |
+| Serial PTT *(2026-12-23)* | The port has a lasting name, the line has no default, and the port stays open. Each line has a thread of its own; after 0.5 s without an answer it counts as failed | The wrong adapter or line keys the wrong radio or never stops. Linux raises the lines whenever a port is opened. A hung adapter must not stop the watchdog of the other radios |
+| Playing to a radio *(2026-12-23)* | Only from a voice group, only with a physical PTT, only while it is on | Sound without PTT could key a radio with VOX, a PTT without sound blocks the channel |
 | Interlock | One radio transmits at a time, unless the configuration names written RF evidence | Two transmitters can damage a receiver |
 | Audio loss | A lost or ambiguous sound card releases PTT at once. Its return never asserts PTT | Fail safe |
 | Audit | No TX without a stored record. Releases always work | |
