@@ -1,6 +1,6 @@
 # RADLINK Client and voice server: design
 
-Status: **draft, waiting for the owner's approval.** Date: 2026-12-22.
+Status: **approved by the owner on 2026-12-22.**
 
 ## Intent
 
