@@ -30,13 +30,16 @@ pub enum Action {
     CheckConfig,
     ExportAudit,
     ClearFault,
+    ProposeConfig,
 }
 
 impl Action {
     pub fn min_role(self) -> Role {
         match self {
             Self::View | Self::Transmit | Self::Release | Self::Simulate | Self::Tone => Role::Operator,
-            Self::ReadConfig | Self::CheckConfig | Self::ExportAudit | Self::ClearFault => Role::Admin,
+            Self::ReadConfig | Self::CheckConfig | Self::ExportAudit | Self::ClearFault | Self::ProposeConfig => {
+                Role::Admin
+            }
         }
     }
 }
@@ -252,7 +255,9 @@ pub mod tests {
         for a in [Action::View, Action::Transmit, Action::Release, Action::Simulate] {
             assert_eq!(a.min_role(), Role::Operator);
         }
-        for a in [Action::ReadConfig, Action::CheckConfig, Action::ExportAudit, Action::ClearFault] {
+        for a in
+            [Action::ReadConfig, Action::CheckConfig, Action::ExportAudit, Action::ClearFault, Action::ProposeConfig]
+        {
             assert_eq!(a.min_role(), Role::Admin);
         }
     }

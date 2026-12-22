@@ -10,6 +10,8 @@
 | Operator exceeds their role | Each action has a minimum role: viewing, TX and release need operator; configuration, audit export and clearing a fault need admin |
 | Command flood | 20 requests per 10 s and identity for TX, simulation and admin checks. **Releases are never limited** |
 | Another website uses the dashboard | No cookies and no CORS; strict Content-Security-Policy; framing is denied |
+| The central overview or its database is taken over | It can neither key a radio nor change a gateway. A configuration proposal is applied only by an administrator on the gateway, who sees the difference first; access, network, archive and alert settings are refused in proposals |
+| Webhook address leaks | It is kept in a file of its own and never logged; only `https://` may leave the machine, and redirects are not followed |
 | Audit log edited afterwards | Hash chain, checked with `--verify-audit` |
 
 Not covered: an attacker with write access to the machine (they can rebuild the whole hash chain or cut records off the end; ship the log elsewhere if that matters), replay by someone who already has a token, and per-IP limits (do that in the proxy).

@@ -23,6 +23,7 @@ fi
 install -m 0755 "$here/radlink-gateway" /usr/local/bin/radlink-gateway.new
 mv /usr/local/bin/radlink-gateway.new /usr/local/bin/radlink-gateway
 install -m 0644 "$here/radlink-gateway.service" /etc/systemd/system/radlink-gateway.service
+install -m 0644 "$here/radlink-central.service" /etc/systemd/system/radlink-central.service
 if [ ! -e /etc/radlink/gateway.toml ]; then
     install -m 0640 -o root -g radlink "$here/gateway.example.toml" /etc/radlink/gateway.toml
 fi

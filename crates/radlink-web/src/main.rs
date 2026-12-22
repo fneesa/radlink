@@ -18,12 +18,15 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
         Html, IntoResponse, Response,
     },
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use radlink_compat::CompatDb;
 use radlink_core::{JournalEntry, Service, Snapshot};
 use radlink_monitor::{demo::DemoSource, platform::PlatformSource, start, MonitorEvent};
+use radlink_profile::{Band, CompatStatus, RadioProfile, SCHEMA_VERSION};
+use radlink_tone::Tone;
+use serde::Deserialize;
 use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
@@ -69,6 +72,70 @@ async fn api_export(State(app): State<AppState>) -> Response {
     }
 }
 
+/// What a person knows about their radio. Nothing is read from it, so nothing here claims that.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileForm {
+    name: String,
+    model: String,
+    band: Band,
+    /// `88.5`, `D023N` or empty.
+    #[serde(default)]
+    rx_tone: String,
+    #[serde(default)]
+    tx_tone: String,
+    /// Who set or checked the tones on the radio.
+    #[serde(default)]
+    confirmed_by: String,
+}
+
+impl ProfileForm {
+    fn profile(self) -> Result<RadioProfile, Vec<String>> {
+        let mut wrong = Vec::new();
+        let mut tone = |field: &str, text: &str| match text.trim() {
+            "" => Tone::None,
+            t => radlink_tone::parse(t).unwrap_or_else(|e| {
+                wrong.push(format!("{field}: {e}"));
+                Tone::None
+            }),
+        };
+        let some = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let p = RadioProfile {
+            schema_version: SCHEMA_VERSION,
+            rx_tone: tone("rx_tone", &self.rx_tone),
+            tx_tone: tone("tx_tone", &self.tx_tone),
+            name: self.name.trim().into(),
+            model: self.model.trim().into(),
+            band: self.band,
+            compat_status: CompatStatus::Unverified,
+            evidence: None,
+            tone_confirmed_by: some(self.confirmed_by),
+        };
+        wrong.extend(p.validate().into_iter().map(|i| format!("{}: {}", i.field, i.message)));
+        if wrong.is_empty() {
+            Ok(p)
+        } else {
+            Err(wrong)
+        }
+    }
+}
+
+/// Makes the profile file that the Gateway imports. Nothing is stored here.
+async fn api_profile(Json(form): Json<ProfileForm>) -> Response {
+    let text = form.profile().and_then(|p| radlink_profile::to_toml(&p).map_err(|e| vec![e]));
+    match text {
+        Ok(text) => (
+            [
+                (header::CONTENT_TYPE, "application/toml; charset=utf-8"),
+                (header::CONTENT_DISPOSITION, "attachment; filename=\"radio-profile.toml\""),
+            ],
+            text,
+        )
+            .into_response(),
+        Err(issues) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "issues": issues }))).into_response(),
+    }
+}
+
 /// SSE stream: every monitor event is sent as `monitor`. If a client falls behind,
 /// `resync` is sent so the client re-fetches `/api/state`.
 async fn api_events(State(app): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -93,6 +160,7 @@ pub fn router(service: Service) -> Router {
         .route("/api/journal", get(api_journal))
         .route("/api/export", get(api_export))
         .route("/api/events", get(api_events))
+        .route("/api/profile", post(api_profile))
         .with_state(AppState { service })
 }
 
@@ -197,6 +265,38 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&body).contains("RADLINK"));
+    }
+
+    async fn profile(body: &str) -> (StatusCode, String) {
+        let req = Request::post("/api/profile").header("content-type", "application/json");
+        let resp = router(service_with(true)).oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let code = resp.status();
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        (code, String::from_utf8_lossy(&body).into())
+    }
+
+    #[tokio::test]
+    async fn an_exported_profile_is_what_the_gateway_reads() {
+        let (code, text) = profile(
+            r#"{"name":" Radio VHF ","model":"SCOM FC10 PRO","band":"vhf","rx_tone":"88.5","tx_tone":"D023N","confirmed_by":"dewi"}"#,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        let p = radlink_profile::parse(&text).unwrap();
+        assert_eq!((p.name.as_str(), p.rx_tone), ("Radio VHF", Tone::Ctcss { deci_hz: 885 }));
+        assert_eq!(p.tx_tone, Tone::Dcs { code: 23, inverted: false });
+        assert_eq!(p.compat_status, CompatStatus::Unverified, "typing something in is no evidence");
+    }
+
+    #[tokio::test]
+    async fn a_profile_with_mistakes_names_all_of_them() {
+        let (code, text) = profile(r#"{"name":"","model":"X","band":"uhf","rx_tone":"abc","tx_tone":"88.5"}"#).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        for field in ["name:", "rx_tone:", "tone_confirmed_by:"] {
+            assert!(text.contains(field), "{field} in {text}");
+        }
+        let (code, _) = profile(r#"{"name":"a","model":"X","band":"uhf","compat_status":"supported"}"#).await;
+        assert!(code.is_client_error(), "a status cannot be claimed");
     }
 
     #[test]

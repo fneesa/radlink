@@ -225,6 +225,54 @@ pub struct ArchiveConfig {
     pub ca_file: Option<String>,
 }
 
+/// Tells people about problems by calling a web address (a "webhook").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertsConfig {
+    /// File with the address. Whoever knows it can send messages, so it is not part of this file.
+    pub url_file: String,
+    #[serde(default)]
+    pub format: AlertFormat,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertFormat {
+    /// `{"text": "...", "content": "...", "source": "..."}`
+    #[default]
+    Json,
+    /// Only the message.
+    Text,
+}
+
+/// The central overview of several gateways (`radlink-gateway --central`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CentralConfig {
+    pub database: ArchiveConfig,
+    /// Same format as a gateway's token file, but with tokens of its own.
+    pub tokens_file: String,
+    /// A gateway reports every 15 seconds.
+    #[serde(default = "default_offline")]
+    pub offline_after_secs: u32,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    #[serde(default)]
+    pub alerts: Option<AlertsConfig>,
+}
+
+fn default_offline() -> u32 {
+    90
+}
+
+pub fn parse_central(text: &str) -> Result<CentralConfig, String> {
+    let c: CentralConfig = toml::from_str(text).map_err(|e| e.to_string())?;
+    if !(30..=86_400).contains(&c.offline_after_secs) {
+        return Err("offline_after_secs must be 30..=86400".into());
+    }
+    Ok(c)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
@@ -241,6 +289,8 @@ pub struct GatewayConfig {
     pub audio: AudioConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<ArchiveConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<AlertsConfig>,
     #[serde(default)]
     pub radios: Vec<RadioConfig>,
     #[serde(default)]
@@ -515,6 +565,15 @@ mod tests {
         assert!(share(Some(Channel::Left), Some(Channel::Right)).is_empty());
         assert!(has(&share(Some(Channel::Left), Some(Channel::Left)), "radios[1].audio_in"));
         assert!(has(&share(None, Some(Channel::Left)), "radios[1].audio_in"));
+    }
+
+    #[test]
+    fn the_central_example_is_valid_and_mistakes_are_not() {
+        let example = include_str!("../../../configs/central.example.toml");
+        let c = parse_central(example).unwrap();
+        assert_eq!((c.offline_after_secs, c.alerts), (90, None));
+        assert!(parse_central(&example.replace("offline_after_secs = 90", "offline_after_secs = 5")).is_err());
+        assert!(parse_central(&format!("{example}\nunknown = 1")).is_err());
     }
 
     #[test]

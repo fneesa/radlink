@@ -4608,6 +4608,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "tower",
+ "ureq",
  "windows-service",
 ]
 
@@ -4664,6 +4665,8 @@ dependencies = [
  "radlink-core",
  "radlink-domain",
  "radlink-monitor",
+ "radlink-profile",
+ "radlink-tone",
  "serde",
  "serde_json",
  "tokio",

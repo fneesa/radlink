@@ -28,6 +28,12 @@ capture = false                  # true: open capture streams, show levels, and 
 # [archive]
 # url_file = "configs/database-url"   # postgres://gateway_01:<password>@db.example.org/radlink
 
+# Call a webhook when the gateway is not ready for 30 seconds, and when it is again. Optional. It cannot
+# report that this computer is off; the central overview (docs/gateway/CENTRAL.md) can.
+# [alerts]
+# url_file = "configs/alert-url"      # https://...
+# format = "json"                     # or "text"
+
 # Sound cards: internal, USB or any mix. `auto` uses the only real card of this computer and chooses
 # nothing if that is not certain. `--setup-audio` replaces it with, for example:
 #   by_path = "pci-0000:00:14.0-usb-2"   # the place of the card, see --list-audio

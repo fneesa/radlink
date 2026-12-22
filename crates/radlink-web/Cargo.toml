@@ -10,6 +10,8 @@ radlink-core = { workspace = true }
 radlink-domain = { workspace = true }
 radlink-compat = { workspace = true }
 radlink-monitor = { workspace = true }
+radlink-profile = { workspace = true }
+radlink-tone = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

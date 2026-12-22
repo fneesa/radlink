@@ -31,6 +31,7 @@ Named credentials ([SECURITY](SECURITY.md)) go into `/etc/radlink/tokens`, set a
 - `systemctl status radlink-gateway` and `journalctl -u radlink-gateway`.
 - `/healthz` means the process answers. `/readyz` returns 503 and names the subsystem that is not ready.
 - `sudo -u radlink radlink-gateway --verify-audit /var/lib/radlink/audit/gateway-audit.jsonl` checks the audit chain.
+- `[alerts]` in `gateway.toml` sends a message when the gateway is not ready; see [Several gateways](CENTRAL.md#messages-about-problems).
 
 ## Update and roll back
 
@@ -93,8 +94,9 @@ Optional. Each gateway can copy its audit log to one PostgreSQL (14 or newer), s
    # ca_file = "/etc/radlink/db-ca.pem"       # if the server's certificate is from your own CA
    ```
 
-The dashboard then shows "central archive". Any connection that leaves the machine uses TLS with a checked certificate; the URL cannot turn that off.
+The dashboard then shows "central archive". To see all gateways on one page, continue with [Several gateways](CENTRAL.md). Any connection that leaves the machine uses TLS with a checked certificate; the URL cannot turn that off.
 
+- **After an update:** if the dashboard says that a newer schema is needed, load the new `schema.sql` again. It keeps all data, and older gateways keep working with it. Until then records are kept locally.
 - **Check the archive:** `SELECT * FROM radlink.audit_problems;` as the owner. It recomputes every hash and is empty if nothing was modified or is missing.
 - Gateway logins can add records but not change or delete them. Every login can read the records of the other gateways and could add records under another name; the hash chain is not a signature.
 - If the database is away for so long that the local log rotates out (about 110 MB), those records are lost to the archive. The dashboard and `audit_problems` say so.
@@ -117,8 +119,9 @@ Needs 64-bit Windows 10 or later. Run `radlink-setup-x64.exe` and choose Program
 Only administrators and the service can open the data folder, so use an administrator PowerShell:
 
 ```powershell
-notepad C:\ProgramData\RADLINK\gateway.toml     # set the soundcard selectors
-Restart-Service RadlinkGateway
+Stop-Service RadlinkGateway
+& "C:\Program Files\RADLINK\radlink-gateway.exe" --setup-audio --data-dir C:\ProgramData\RADLINK   # choose the sound cards
+Start-Service RadlinkGateway
 Invoke-WebRequest http://127.0.0.1:8100/readyz -SkipHttpErrorCheck   # PowerShell 7
 & "C:\Program Files\RADLINK\radlink-gateway.exe" --verify-audit C:\ProgramData\RADLINK\audit\gateway-audit.jsonl
 ```

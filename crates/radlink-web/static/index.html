@@ -27,6 +27,22 @@
     </section>
 
     <section class="card">
+      <h2>Radio profile for the Gateway</h2>
+      <p>Describe a radio here, save the file, and open it in the Gateway dashboard. Nothing is read from
+        or written to the radio, so the profile is marked as unverified.</p>
+      <form id="profile" class="form">
+        <label>Name <input name="name" maxlength="32" required placeholder="Radio VHF"></label>
+        <label>Model <input name="model" required placeholder="SCOM FC10 PRO"></label>
+        <label>Band <select name="band"><option value="vhf">VHF</option><option value="uhf">UHF</option></select></label>
+        <label>Receive tone <input name="rx_tone" placeholder="none, 88.5 or D023N"></label>
+        <label>Transmit tone <input name="tx_tone" placeholder="none, 88.5 or D023N"></label>
+        <label>Tones checked on the radio by <input name="confirmed_by" placeholder="your name, if there is a tone"></label>
+        <button>Save profile</button>
+      </form>
+      <p id="profile-result" role="status"></p>
+    </section>
+
+    <section class="card">
       <h2>Recent activity</h2>
       <ol id="log" class="log"></ol>
     </section>

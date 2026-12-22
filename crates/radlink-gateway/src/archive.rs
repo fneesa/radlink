@@ -19,17 +19,19 @@ use tokio_postgres::{Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::audit_sink::{read_after, Sealed};
+use crate::proposal;
 
-const SCHEMA_VERSION: i32 = 1;
+/// The oldest schema with everything this gateway needs. Newer ones only add to it.
+const SCHEMA_VERSION: i32 = 2;
 const POLL: Duration = Duration::from_secs(5);
-const SEEN_EVERY: Duration = Duration::from_secs(60);
+const SEEN_EVERY: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A step that takes longer counts as a lost connection.
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const BATCH: usize = 1000;
 
-type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
+pub type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Default)]
 pub struct Status {
@@ -40,13 +42,15 @@ pub struct Status {
     pub error: Option<String>,
     /// Records were deleted locally before they could be copied.
     pub gap: bool,
+    /// What the newest configuration proposal is waiting for, if there is one to act on.
+    pub proposal: Option<String>,
 }
 
 impl Status {
     pub fn json(&self, now: Instant) -> Value {
         json!({
             "ok": self.error.is_none() && self.synced.is_some(), "error": self.error, "sent": self.sent,
-            "gap": self.gap,
+            "gap": self.gap, "proposal": self.proposal,
             "synced_secs_ago": self.synced.map(|t| now.saturating_duration_since(t).as_secs()),
         })
     }
@@ -65,6 +69,8 @@ pub struct Archive {
     pub toml: String,
     pub audit: PathBuf,
     pub status: Shared,
+    /// What `/api/status` says, for the central overview.
+    pub snapshot: Box<dyn Fn() -> Value + Send + Sync>,
 }
 
 impl Archive {
@@ -93,7 +99,7 @@ impl Archive {
     async fn session(&self, changed: &impl Fn(String), reported: &mut bool) -> Res<std::convert::Infallible> {
         let db = connect(&self.config).await?;
         let mut cursor = step(self.greet(&db)).await?;
-        let mut seen = Instant::now();
+        let mut seen: Option<Instant> = None;
         loop {
             let (path, after) = (self.audit.clone(), cursor.clone());
             let tail = tokio::task::spawn_blocking(move || read_after(&path, after.as_deref())).await??;
@@ -106,10 +112,11 @@ impl Archive {
                 lock(&self.status).sent += n;
                 cursor = batch.last().map(|r| r.hash.clone());
             }
-            if seen.elapsed() >= SEEN_EVERY {
-                let sql = "UPDATE radlink.gateways SET last_seen = now() WHERE gateway = $1";
-                step(async { Ok(db.execute(sql, &[&self.gateway]).await?) }).await?;
-                seen = Instant::now();
+            if seen.is_none_or(|t| t.elapsed() >= SEEN_EVERY) {
+                step(self.report(&db)).await?;
+                let state = step(proposal::newest(&db, &self.gateway)).await?.map(|p| p.state(&self.toml));
+                lock(&self.status).proposal = state.and_then(|s| s.to_do());
+                seen = Some(Instant::now());
             }
             {
                 let mut s = lock(&self.status);
@@ -126,18 +133,18 @@ impl Archive {
         }
     }
 
+    /// Tells the central overview how the gateway is.
+    async fn report(&self, db: &Client) -> Res<()> {
+        // PostgreSQL cannot store NUL, not even escaped.
+        let status = (self.snapshot)().to_string().replace("\\u0000", "");
+        let sql = "UPDATE radlink.gateways SET last_seen = now(), status = $2::text::jsonb WHERE gateway = $1";
+        db.execute(sql, &[&self.gateway, &status]).await?;
+        Ok(())
+    }
+
     /// Checks the schema, registers the gateway and returns the newest record the database has.
     async fn greet(&self, db: &Client) -> Res<Option<String>> {
-        let version: i32 = db
-            .query_one("SELECT max(version) FROM radlink.schema_version", &[])
-            .await
-            .map_err(|e| format!("cannot read the schema version, was schema.sql loaded? {}", describe(&e)))?
-            .try_get(0)?;
-        if version != SCHEMA_VERSION {
-            return Err(
-                format!("the database has schema version {version}, this gateway needs {SCHEMA_VERSION}").into()
-            );
-        }
+        check_schema(db).await?;
         db.execute(
             "INSERT INTO radlink.gateways (gateway, version) VALUES ($1, $2)
              ON CONFLICT (gateway) DO UPDATE SET version = excluded.version, last_seen = now()",
@@ -155,12 +162,27 @@ impl Archive {
     }
 }
 
-async fn step<T>(f: impl std::future::Future<Output = Res<T>>) -> Res<T> {
+pub async fn check_schema(db: &Client) -> Res<()> {
+    let version: i32 = db
+        .query_one("SELECT max(version) FROM radlink.schema_version", &[])
+        .await
+        .map_err(|e| format!("cannot read the schema version, was schema.sql loaded? {}", describe(&e)))?
+        .try_get(0)?;
+    if version < SCHEMA_VERSION {
+        return Err(format!(
+            "the database has schema version {version}, {SCHEMA_VERSION} is needed: load the new schema.sql"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub async fn step<T>(f: impl std::future::Future<Output = Res<T>>) -> Res<T> {
     tokio::time::timeout(STEP_TIMEOUT, f).await.map_err(|_| "the database does not answer")?
 }
 
 /// PostgreSQL errors keep the useful part in their source. The URL is never part of them.
-fn describe(e: &dyn Error) -> String {
+pub fn describe(e: &dyn Error) -> String {
     match e.source() {
         Some(s) => format!("{e}: {s}"),
         None => e.to_string(),
@@ -285,7 +307,7 @@ fn tls(ca_file: Option<&str>) -> Res<MakeRustlsConnect> {
     Ok(MakeRustlsConnect::new(config))
 }
 
-async fn connect(cfg: &ArchiveConfig) -> Res<Client> {
+pub async fn connect(cfg: &ArchiveConfig) -> Res<Client> {
     let c = read_url(Path::new(&cfg.url_file))?;
     if needs_tls(&c) {
         let (client, connection) = step(async { Ok(c.connect(tls(cfg.ca_file.as_deref())?).await?) }).await?;
@@ -299,7 +321,7 @@ async fn connect(cfg: &ArchiveConfig) -> Res<Client> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::audit_sink::tests::{tmp, TempDir};
     use crate::audit_sink::{AuditRecord, AuditSink, JsonlFileSink, Rotation, SinkMeta};
@@ -344,7 +366,7 @@ mod tests {
 
     /// Needs a database with schema.sql loaded and a superuser URL in RADLINK_TEST_DATABASE_URL.
     /// CI provides one; without it these tests only say that they were skipped.
-    async fn database() -> Option<Client> {
+    pub async fn database() -> Option<Client> {
         let Ok(url) = std::env::var("RADLINK_TEST_DATABASE_URL") else {
             eprintln!("skipped: RADLINK_TEST_DATABASE_URL is not set");
             return None;
@@ -370,7 +392,14 @@ mod tests {
         let audit = dir.0.join("a.jsonl");
         let sink = JsonlFileSink::open(&audit, SinkMeta { gateway: gateway.clone(), boot }, rotation).unwrap();
         let config = ArchiveConfig { url_file: "unused".into(), ca_file: None };
-        let archive = Archive { config, gateway, toml: "a = 1".into(), audit, status: Shared::default() };
+        let archive = Archive {
+            config,
+            gateway,
+            toml: "a = 1".into(),
+            audit,
+            status: Shared::default(),
+            snapshot: Box::new(|| json!({ "health": { "ready": true }, "name": "a\0b" })),
+        };
         Local { sink, archive, _dir: dir }
     }
 
@@ -423,6 +452,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_status_reaches_the_database() {
+        let Some(db) = database().await else { return };
+        let l = local("status", Rotation::default());
+        sync(&db, &l).await;
+        l.archive.report(&db).await.unwrap();
+        let sql = "SELECT status->>'name' FROM radlink.gateways WHERE gateway = $1";
+        assert_eq!(db.query_one(sql, &[&l.archive.gateway]).await.unwrap().get::<_, String>(0), "ab");
+    }
+
+    #[tokio::test]
     async fn records_lost_before_copying_show_up_as_a_problem() {
         let Some(db) = database().await else { return };
         let mut l = local("gap", Rotation { max_bytes: 700, keep: 1 });
@@ -444,6 +483,7 @@ mod tests {
             "DELETE FROM radlink.config_history",
             "DELETE FROM radlink.gateways",
             "TRUNCATE radlink.audit_records",
+            "INSERT INTO radlink.config_proposals (gateway, author, note, base_sha256, toml) VALUES ('g', '', '', '', '')",
         ] {
             let e = db.batch_execute(sql).await.unwrap_err();
             assert_eq!(e.code(), Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE), "{sql}");

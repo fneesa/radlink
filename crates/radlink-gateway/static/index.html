@@ -27,8 +27,12 @@ button:disabled{opacity:.5}
  <p><select id="tradio"></select> <button id="tdetect">Detect from live audio</button>
  <input id="ttone" placeholder="88.5 or D023N" size="12"> <button id="tselect">Select</button> <button id="tconfirm">I have set it on the radio</button></p>
  <div class="muted">Detection never changes a radio. Many speaker outputs filter these tones out, so "no tone" does not prove that none is sent.</div></div>
+<div class="card"><h2>Add a radio</h2>
+ <div class="muted">Open a profile saved in RADLINK Programming. This only prepares a new configuration; nothing changes until you save it as the gateway's configuration file and restart.</div>
+ <p><input id="pfile" type="file" accept=".toml" aria-label="Profile file"> <label>as <select id="pslot"></select></label> <button id="pmerge">Prepare configuration</button></p>
+ <div id="presult"></div></div>
 <div class="card"><h2>Configuration</h2><div id="cfg" class="muted"></div></div>
 <div class="card"><h2>Incidents</h2><div id="incidents" class="muted"></div></div>
 <div class="card"><h2>Audit</h2><div id="audit" class="muted"></div></div>
-<div class="card muted"><h2>Not implemented yet</h2>Audio playback to a radio, a physical PTT adapter, managing several gateways in one place, applying a configuration without a restart.</div>
+<div class="card muted"><h2>Not implemented yet</h2>Audio playback to a radio, a physical PTT adapter, applying a configuration without a restart.</div>
 <script src="/app.js"></script></body></html>

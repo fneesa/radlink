@@ -42,9 +42,11 @@ async function refresh() {
   if (d.archive) {
     const a = d.archive;
     const t = a.error ? 'not available, records are kept locally: ' + a.error : a.synced_secs_ago === null ? 'connecting' : 'up to date ' + a.synced_secs_ago + ' s ago';
+    if (a.proposal) hb.append(el('div', 'proposed configuration: ' + a.proposal + (a.proposal.startsWith('waiting') ? ' with radlink-gateway --apply-proposal' : ''), 'err'));
     hb.append(el('div', 'central archive: ' + t + (a.gap ? ' · records are missing' : ''), a.ok ? 'ok' : 'err'));
   }
   hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
+  slots(d.radios);
   tones(await api('/api/tone'));
   events('incidents', await api('/api/incidents'));
   events('audit', await api('/api/audit'));
@@ -106,6 +108,31 @@ $('cardscan').onclick = async () => {
   box.replaceChildren(
     ...(real.length ? real.map((d) => el('div', d.name.replace('\n', ' ') + ' · ' + d.bus + (d.digital ? ', digital' : '') + ' · ' + kind(d) + (d.path ? ' · ' + d.path : ''))) : [el('div', 'none')]),
     ...r.data.radios.map((x) => el('div', x.name + ': in ' + text(x.audio_in) + ', out ' + text(x.audio_out), x.audio_in.status === 'found' && x.audio_out.status === 'found' ? 'ok' : 'err')));
+};
+function slots(radios) {
+  const pick = $('pslot');
+  if (pick.options.length === radios.length + 1) return;
+  const free = [...Array(255).keys()].map((n) => n + 1).find((n) => !radios.some((r) => r.id === n));
+  const add = el('option', 'a new radio with ID ' + free); add.value = 'new ' + free;
+  pick.replaceChildren(...radios.map((r) => { const o = el('option', 'replacement for ' + r.name); o.value = 'old ' + r.id; return o; }), add);
+}
+$('pmerge').onclick = async () => {
+  const out = $('presult'), file = $('pfile').files[0];
+  if (!file || !$('pslot').value) { out.replaceChildren(el('div', 'Choose a profile file first and log in as admin.', 'err')); return; }
+  const [kind, id] = $('pslot').value.split(' ');
+  const r = await api('/api/config/merge-profile', 'POST', { profile: await file.text(), id: Number(id), replace: kind === 'old' });
+  if (!r.ok || !r.data.valid) {
+    const list = r.ok ? r.data.issues.map((i) => (i.path ? i.path + ': ' : '') + i.message) : [r.data.error];
+    out.replaceChildren(...list.map((t) => el('div', t, 'err')));
+    return;
+  }
+  const save = el('button', 'Save gateway.toml');
+  save.onclick = () => {
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([r.data.candidate_toml])); a.download = 'gateway.toml'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const text = el('pre', r.data.candidate_toml); text.style.overflow = 'auto'; text.style.maxHeight = '240px';
+  out.replaceChildren(el('div', 'Checked, not applied. A new radio may need radlink-gateway --setup-audio afterwards.', 'ok'), save, text);
 };
 $('estop').onclick = () => act('/api/tx/emergency-release', {});
 refresh(); loadConfig(); setInterval(refresh, 2000);
