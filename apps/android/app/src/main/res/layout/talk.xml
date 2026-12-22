@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The outer layout keeps clear of the system bars; Android replaces its padding for that. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fitsSystemWindows="true">
+    <LinearLayout
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView android:id="@+id/state" style="@style/Text" android:layout_width="0dp" android:layout_marginTop="0dp" android:layout_weight="1" android:accessibilityLiveRegion="polite" />
+            <Button android:id="@+id/settings" style="@style/Row" android:layout_width="wrap_content" android:layout_marginTop="0dp" android:text="@string/settings" android:textSize="14sp" />
+        </LinearLayout>
+        <Button android:id="@+id/notice" style="@style/Row" android:textColor="@color/bad" android:textSize="14sp" android:visibility="gone" />
+        <Button android:id="@+id/group" style="@style/Row" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end" android:textSize="20sp" />
+        <TextView android:id="@+id/online" style="@style/Text" android:textColor="@color/muted" android:textSize="14sp" />
+        <TextView android:id="@+id/speaker" style="@style/Text" android:accessibilityLiveRegion="polite" android:ellipsize="end" android:maxLines="2" android:textSize="18sp" />
+        <Button android:id="@+id/talk" android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="8dp" android:layout_weight="1"
+            android:background="@drawable/talk" android:fontFamily="sans-serif-medium" android:minHeight="72dp" android:stateListAnimator="@null"
+            android:text="@string/hold_to_talk" android:textAllCaps="false" android:textColor="@color/text" android:textSize="24sp">
+            <requestFocus />
+        </Button>
+    </LinearLayout>
+</FrameLayout>

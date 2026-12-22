@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">RADLINK</string>
+
+    <string name="connected">Connected</string>
+    <string name="connecting">Connecting…</string>
+    <string name="offline">No connection</string>
+    <string name="in_call">Paused during a phone call</string>
+    <string name="removed">This device was removed. Ask your administrator for a new code.</string>
+    <string name="outdated">This app is too old for the server. Update it.</string>
+    <string name="off">RADLINK is off</string>
+    <string name="turn_on">Turn on</string>
+    <string name="turn_off">Turn off</string>
+
+    <string name="hold_to_talk">Hold to talk</string>
+    <string name="wait">Wait for the tone…</string>
+    <string name="speak_now">Speak now</string>
+    <string name="listen_only">You can only listen here</string>
+    <string name="speaking">%s is speaking</string>
+    <string name="nobody_speaking">Nobody is speaking</string>
+    <plurals name="online">
+        <item quantity="one">%d online</item>
+        <item quantity="other">%d online</item>
+    </plurals>
+    <string name="no_group">No group yet. Ask your administrator.</string>
+    <string name="choose_group">Choose a group</string>
+    <string name="settings">Settings</string>
+    <string name="microphone_missing">Tap to allow the microphone. Without it you can only listen.</string>
+    <string name="update_available">Version %s is available</string>
+
+    <string name="busy">Someone else is speaking</string>
+    <string name="no_voice">The voice server does not work</string>
+    <string name="press_again">Let go and press again</string>
+    <string name="time_limit">Your time was over</string>
+    <string name="ended_by_admin">Ended by the administrator</string>
+    <string name="not_heard">You were not heard</string>
+
+    <string name="join_title">Join your group</string>
+    <string name="join_text">Your administrator gives you a QR code, or a server and a code to type in.</string>
+    <string name="scan">Scan the QR code</string>
+    <string name="scan_prompt">Point the camera at the join code</string>
+    <string name="server">Server</string>
+    <string name="server_hint" translatable="false">voice.example.org</string>
+    <string name="code">Code</string>
+    <string name="join">Join</string>
+    <string name="joining">Joining…</string>
+    <string name="join_wrong">Check the server and the code.</string>
+    <string name="not_a_code">This is not a RADLINK join code.</string>
+    <string name="join_failed">Not joined: %s</string>
+    <string name="join_replace">This device already belongs to %s. Joining again replaces that.</string>
+
+    <string name="ptt_button">PTT button</string>
+    <string name="ptt_press">Press the PTT button of your radio or headset now.</string>
+    <string name="ptt_found">Found: %s</string>
+    <string name="ptt_now">In use: %s</string>
+    <string name="ptt_use">Use this</string>
+    <string name="ptt_screen_only">Only the button on the screen</string>
+    <string name="ptt_key">key %d</string>
+    <string name="ptt_headset">headset button (press to talk, press again to stop)</string>
+    <string name="ptt_test">Now turn the screen off, press the button, and turn the screen on again.</string>
+    <string name="ptt_off_works">Screen off: works</string>
+    <string name="ptt_off_unknown">Screen off: not received yet</string>
+    <string name="ptt_key_help">Most keys reach an app only while it is open. The key service below can also receive them with the screen off, on phones that allow it.</string>
+    <string name="ptt_type">Not found? If the maker names a broadcast, enter it here.</string>
+    <string name="ptt_down">Name for pressed</string>
+    <string name="ptt_up">Name for released</string>
+    <string name="ptt_type_wrong">Enter both names, without spaces.</string>
+    <string name="key_service">RADLINK PTT key</string>
+    <string name="key_service_text">Receives the chosen PTT key while another app is open or the screen is off. It cannot read the screen, and all other keys are passed on unchanged.</string>
+    <string name="key_service_open">Key service: open the settings of the phone</string>
+
+    <string name="volume">Volume</string>
+    <string name="tones">Tones for permission, busy and end</string>
+    <string name="battery">Let RADLINK work while the phone sleeps</string>
+    <string name="leave">Leave this server</string>
+    <string name="leave_text">This device then needs a new code to join again.</string>
+    <string name="support">Connection details</string>
+    <string name="support_text">Device: %1$s\nServer: %2$s\n%3$s\nState: %4$s\nVersion: %5$s\nAndroid: %6$s, %7$s</string>
+    <string name="last_problem">Last problem: %s</string>
+
+    <string name="channel">Connection</string>
+    <string name="channel_attention">Needs attention</string>
+    <string name="tap_to_start">Tap to start RADLINK. Android does not let it use the microphone before that.</string>
+</resources>

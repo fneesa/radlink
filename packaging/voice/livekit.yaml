@@ -1,0 +1,14 @@
+port: 7880
+bind_addresses: ["127.0.0.1"]
+rtc:
+  tcp_port: 7881   # voice where UDP is blocked
+  udp_port: 7882   # voice
+  use_external_ip: true   # false for a test inside one network, without a public address
+turn:
+  enabled: true
+  udp_port: 3478   # STUN and TURN
+# A removed device must not come back with its old access. radlink-voice relies on this.
+token_revocation:
+  enabled: true
+logging:
+  level: warn

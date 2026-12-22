@@ -48,7 +48,7 @@ impl State {
 }
 
 pub fn sha256(text: &str) -> String {
-    crate::auth::hash_token(text)
+    radlink_service::auth::hash_token(text)
 }
 
 /// The form in which configurations are compared: without comments, defaults spelled out.

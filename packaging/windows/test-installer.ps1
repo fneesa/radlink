@@ -117,9 +117,10 @@ $otherPrivate, $otherPublic = NewKey
 New-Item -ItemType Directory -Force $feed | Out-Null
 $web = Start-Process python -ArgumentList '-m', 'http.server', '8199', '--bind', '127.0.0.1', '--directory', $feed -PassThru -WindowStyle Hidden
 $end = (Get-Date).AddSeconds(60)
-while (-not (Invoke-WebRequest 'http://127.0.0.1:8199/' -SkipHttpErrorCheck -ErrorAction SilentlyContinue)) {
+while ($true) {
+    # A refused connection is an exception that -ErrorAction does not silence.
+    try { Invoke-WebRequest 'http://127.0.0.1:8199/' | Out-Null; break } catch { Start-Sleep 1 }
     if ((Get-Date) -gt $end) { throw 'FAILED: the local release page did not start' }
-    Start-Sleep 1
 }
 Publish $Next '0.1.9999998' $otherPrivate
 Check ((UpdateFrom $public) -match 'not signed' -and (Version) -eq $first) 'an update signed by someone else is refused'

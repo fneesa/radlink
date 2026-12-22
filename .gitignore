@@ -3,3 +3,9 @@
 /audit
 /configs/tokens
 /configs/database-url
+*.p12
+*.p12.password
+/packaging/voice/config
+/packaging/voice/data
+/packaging/voice/.env
+/packaging/voice/radlink-voice

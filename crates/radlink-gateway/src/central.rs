@@ -27,9 +27,9 @@ use tokio_postgres::Client;
 
 use crate::alert::{self, Watch};
 use crate::archive::{self, Res};
-use crate::auth::{Action, Auth, Identity};
 use crate::proposal::{self, Proposal};
 use crate::{ApiError, ApiResult};
+use radlink_service::auth::{Action, Auth, Identity};
 
 const HTML: &str = include_str!("../static/central.html");
 const JS: &str = include_str!("../static/central.js");
@@ -291,7 +291,7 @@ fn router(app: App) -> Router {
         .route("/api/gateways/{gateway}/proposal", post(propose))
         .route("/api/events", get(events))
         .layer(DefaultBodyLimit::max(crate::MAX_BODY))
-        .layer(middleware::from_fn(crate::guard_response))
+        .layer(middleware::from_fn(radlink_service::http::guard_response))
         .with_state(app)
 }
 
@@ -356,7 +356,7 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn Error>> {
     let config = load(path)?;
-    crate::check_bind(addr, config.network.remote_access == RemoteAccess::BehindTlsProxy)?;
+    radlink_service::http::check_bind(addr, config.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let auth = Auth::new([]);
     auth.watch_file(Path::new(&config.tokens_file))?;
     let alerts = config.alerts.as_ref().map(|a| alert::Target::load(a, "central")).transpose()?.map(alert::sender);
@@ -389,10 +389,10 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::hash_token;
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
+    use radlink_service::auth::hash_token;
     use tower::ServiceExt;
 
     const ADMIN: &str = "central-admin-0123456789";
@@ -400,10 +400,10 @@ mod tests {
 
     fn app() -> App {
         let config = radlink_config::parse_central(include_str!("../../../configs/central.example.toml")).unwrap();
-        let d = crate::audit_sink::tests::tmp("central-auth");
+        let d = radlink_service::testing::tmp("central-auth");
         let f = d.0.join("tokens");
         let text = format!("admin dewi {}\noperator budi {}\n", hash_token(ADMIN), hash_token(OPER));
-        crate::auth::tests::write_file(&f, &text);
+        radlink_service::testing::write_file(&f, &text);
         let auth = Auth::new([]);
         auth.watch_file(&f).unwrap();
         App { config: Arc::new(config), auth: Arc::new(auth), db: Default::default(), problems: Default::default() }
