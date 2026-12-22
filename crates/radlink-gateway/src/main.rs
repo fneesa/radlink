@@ -179,6 +179,8 @@ struct Core {
     streams_at: Option<Instant>,
     /// Last stream state written to the audit, to log changes only.
     stream_logged: HashMap<u8, StreamState>,
+    /// Streams to the radios that transmit a voice group.
+    playing: HashMap<u8, StreamState>,
     tones: HashMap<u8, ToneSync>,
     last_scan: Option<Instant>,
     last_tick: Instant,
@@ -272,6 +274,7 @@ impl Core {
             streams: HashMap::new(),
             streams_at: None,
             stream_logged: HashMap::new(),
+            playing: HashMap::new(),
             tones: cfg.radios.iter().map(|r| (r.id, ToneSync::new(DetectConfidence::Medium))).collect(),
             last_scan: None,
             last_tick: now,
@@ -330,11 +333,11 @@ impl Core {
         self.bridge.sync(&self.fleet);
     }
 
-    /// Capture device wanted per radio, for the capture thread.
-    fn capture_targets(&self, cfg: &GatewayConfig) -> Vec<(u8, Option<String>)> {
+    /// Device wanted per radio, for the audio thread.
+    fn targets(&self, cfg: &GatewayConfig, direction: Direction) -> Vec<(u8, Option<String>)> {
         cfg.radios
             .iter()
-            .map(|r| match self.tracker.state(r.id, Direction::Input) {
+            .map(|r| match self.tracker.state(r.id, direction) {
                 Some(SlotState::Present { id, .. }) => (r.id, Some(id.clone())),
                 _ => (r.id, None),
             })
@@ -356,6 +359,19 @@ impl Core {
             }
             self.streams.insert(radio, m);
         }
+    }
+
+    fn update_playback(&mut self, now: Instant, radio: u8, state: &StreamState) {
+        if self.playing.get(&radio) == Some(state) {
+            return;
+        }
+        self.playing.insert(radio, state.clone());
+        let text = match state {
+            StreamState::Active => format!("radio {radio}: playback active"),
+            StreamState::Failed(e) => format!("radio {radio}: playback failed: {e}"),
+            StreamState::Starting | StreamState::Stopped => return,
+        };
+        self.note(now, Kind::Stream, Some(radio), None, text);
     }
 
     /// PTT watchdog. Everything here must stay quick: it runs several times per second.
@@ -739,15 +755,18 @@ fn slot_text(s: Option<&SlotState>) -> &'static str {
     }
 }
 
-fn stream_json(m: &StreamMetrics) -> Value {
-    let state = match m.state {
+fn stream_text(s: &StreamState) -> &'static str {
+    match s {
         StreamState::Stopped => "stopped",
         StreamState::Starting => "starting",
         StreamState::Active => "active",
         StreamState::Failed(_) => "failed",
-    };
+    }
+}
+
+fn stream_json(m: &StreamMetrics) -> Value {
     json!({
-        "state": state, "peak_dbfs": m.level.map(|l| l.peak_dbfs), "rms_dbfs": m.level.map(|l| l.rms_dbfs),
+        "state": stream_text(&m.state), "peak_dbfs": m.level.map(|l| l.peak_dbfs), "rms_dbfs": m.level.map(|l| l.rms_dbfs),
         "silent": m.silent, "clipped_blocks": m.clipped_blocks, "frames": m.frames, "overruns": m.overruns,
         "latency_ms": m.latency_ms, "reconnects": m.reconnects, "last_error": m.last_error,
     })
@@ -776,6 +795,7 @@ fn status_json(app: &AppState, now: Instant) -> Value {
                     "input": slot_text(core.tracker.state(r.id, Direction::Input)),
                     "output": slot_text(core.tracker.state(r.id, Direction::Output)),
                     "capture": if core.capture { core.streams.get(&r.id).map(stream_json) } else { None },
+                    "playback": core.playing.get(&r.id).map(stream_text),
                 },
                 "voice": app.voice.get(&r.id).map(voice::Line::json),
             })
@@ -1338,22 +1358,36 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
     })
 }
 
-/// Keeps one capture stream per radio running and publishes the measurements. It has its own thread
-/// because opening a device can block; it never holds the core lock while doing so.
-fn run_capture(app: AppState) {
+/// Keeps the streams from and to the radios running and publishes the measurements. It has its own
+/// thread because opening a device can block; it never holds the core lock while doing so.
+fn run_audio(app: AppState) {
     let mut sessions: HashMap<u8, StreamSession> = HashMap::new();
     let hub = Hub::new(Box::new(CpalBackend));
-    let side = |radio| app.config.radios.iter().find(|r| r.id == radio).and_then(|r| r.audio_in.channel);
+    let radio = |id| app.config.radios.iter().find(|r| r.id == id);
+    let side = |id| radio(id).and_then(|r| r.audio_in.channel);
+    let play = |(id, line): (&u8, &voice::Line)| {
+        let tap = hub.tap(radio(*id)?.audio_out.channel);
+        Some((*id, StreamSession::playback(tap).play(line.player()?)))
+    };
+    let mut players: HashMap<u8, StreamSession> = app.voice.iter().filter_map(play).collect();
     loop {
-        let (targets, sending) = {
+        let (targets, outputs, sending) = {
             let core = lock(&app.core);
             if core.shutting_down {
                 return;
             }
-            let targets = core.capture_targets(&app.config);
+            let targets = core.targets(&app.config, Direction::Input);
+            let outputs = core.targets(&app.config, Direction::Output);
             let sending: Vec<u8> = targets.iter().map(|(r, _)| *r).filter(|r| core.fleet.is_tx(RadioId(*r))).collect();
-            (targets, sending)
+            (targets, outputs, sending)
         };
+        for (radio, device) in outputs {
+            if let Some(s) = players.get_mut(&radio) {
+                s.set_device(device.as_deref());
+                let state = s.poll(Instant::now());
+                lock(&app.core).update_playback(Instant::now(), radio, state);
+            }
+        }
         let mut all = Vec::new();
         for (radio, device) in targets {
             let s = sessions.entry(radio).or_insert_with(|| {
@@ -1530,9 +1564,7 @@ async fn serve(
     check_bind(addr, cfg.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let alerts = cfg.alerts.as_ref().map(|a| alert::Target::load(a, &cfg.gateway_id)).transpose()?;
     let mut app = build_state(cfg)?;
-    if let Some(v) = &app.config.voice {
-        app.voice = Arc::new(voice::start(v, &config_path, &app.core));
-    }
+    app.voice = Arc::new(voice::start(&app.config, &config_path, &app.core));
     let core = app.core.clone();
     let meta = SinkMeta { gateway: app.config.gateway_id.clone(), boot: boot_id().into() };
     let file = JsonlFileSink::open(&audit_path, meta, Rotation::default())
@@ -1574,7 +1606,7 @@ async fn serve(
 
     if app.config.audio.capture {
         let a = app.clone();
-        std::thread::Builder::new().name("audio-capture".into()).spawn(move || run_capture(a))?;
+        std::thread::Builder::new().name("audio".into()).spawn(move || run_audio(a))?;
     }
 
     // Independent of everything above: without the database the gateway works as before.

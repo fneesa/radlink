@@ -84,6 +84,8 @@ pub enum In {
     KeyRefused,
     /// The gateway ended the transmission: time limit, emergency release, fault.
     Unkeyed,
+    /// The rest was played and the radio is released, after [`Out::Finish`].
+    Released,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +101,9 @@ pub enum Out {
     Speak(bool),
     /// Transmit what this device says.
     Key(Speaker),
+    /// The person has finished: play the rest, then release the radio.
+    Finish,
+    /// Release the radio at once.
     Unkey,
 }
 
@@ -144,7 +149,10 @@ pub struct Member {
     holder: Option<Speaker>,
     /// Newest sound of the holder.
     voice: Option<Instant>,
-    keyed: bool,
+    /// The device whose voice is transmitted.
+    keyed: Option<String>,
+    /// It has finished, but the radio still transmits the rest.
+    ending: bool,
     /// The holder must not key the radio again.
     refused: bool,
     unkeyed: Option<Instant>,
@@ -168,7 +176,8 @@ impl Member {
             floor: Floor::None,
             holder: None,
             voice: None,
-            keyed: false,
+            keyed: None,
+            ending: false,
             refused: false,
             unkeyed: None,
             problem: None,
@@ -181,13 +190,31 @@ impl Member {
                 _ if !self.connected => "offline",
                 _ if self.group.is_none() => "no group",
                 _ if !self.in_room => "connecting",
-                _ if self.keyed => "transmitting",
+                _ if self.keyed.is_some() => "transmitting",
                 _ if matches!(self.floor, Floor::Mine { .. }) => "speaking",
                 _ => "connected",
             },
             group: self.group.as_ref().map(|g| g.name.clone()),
             speaker: self.holder.as_ref().map(|h| h.name.clone()),
             problem: self.problem.clone(),
+        }
+    }
+
+    /// What this device says now belongs to the running transmission.
+    pub fn plays(&self, device: &str) -> bool {
+        self.keyed.as_deref() == Some(device)
+    }
+
+    /// This device speaks already, while the radio still transmits the rest of somebody else.
+    pub fn waits(&self, device: &str) -> bool {
+        self.ending && self.holder.as_ref().is_some_and(|h| h.device == device)
+    }
+
+    /// The radio does not transmit any more.
+    fn unkeyed(&mut self, now: Instant) {
+        self.ending = false;
+        if self.keyed.take().is_some() {
+            self.unkeyed = Some(now);
         }
     }
 
@@ -223,9 +250,11 @@ impl Member {
                 }
             }
             In::KeyRefused | In::Unkeyed => {
-                self.unkeyed = std::mem::take(&mut self.keyed).then_some(now).or(self.unkeyed);
-                self.refused = true;
+                // During the rest, the holder is somebody else already.
+                self.refused |= !self.ending;
+                self.unkeyed(now);
             }
+            In::Released => self.unkeyed(now),
         }
         self.settle(now, &mut out);
         out
@@ -360,17 +389,23 @@ impl Member {
         let sounding = self.voice.is_some_and(|t| now.saturating_duration_since(t) < NO_VOICE);
         let may_key = self.transmit && stands && sounding && !self.refused;
         match &self.holder {
+            _ if self.keyed.is_some() && !stands => {
+                self.unkeyed(now);
+                out.push(Out::Unkey);
+            }
+            // `In::Released` follows.
+            _ if self.ending => return,
             Some(h) if may_key => {
                 // Not over somebody who is talking on the channel.
-                if !self.keyed && !self.receiving {
-                    self.keyed = true;
+                if self.keyed.is_none() && !self.receiving {
+                    self.keyed = Some(h.device.clone());
                     out.push(Out::Key(h.clone()));
                 }
             }
-            _ if self.keyed => {
-                self.keyed = false;
-                self.unkeyed = Some(now);
-                out.push(Out::Unkey);
+            _ if self.keyed.is_some() => {
+                self.ending = true;
+                out.push(Out::Finish);
+                return;
             }
             _ => {}
         }
@@ -578,8 +613,48 @@ mod tests {
         assert_eq!(s.m.status().state, "transmitting");
         assert_eq!(s.m.status().speaker.as_deref(), Some("Post 3"));
         assert_eq!(s.pass(5_000, Some("Post 3")), []);
-        assert_eq!(s.on(floor(None)), [Out::Unkey]);
+        assert_eq!(s.on(floor(None)), [Out::Finish]);
         assert_eq!(s.pass(5_000, None), []);
+        assert_eq!(s.m.status().state, "transmitting", "until the rest was played");
+        assert_eq!(s.on(In::Released), []);
+        assert_eq!(s.m.status().state, "connected");
+    }
+
+    #[test]
+    fn the_rest_is_played_before_somebody_else_is_transmitted() {
+        let mut s = Sim::keyed();
+        assert!(s.m.plays("d-Post 3") && !s.m.plays("d-Post 4"));
+        assert!(!s.m.waits("d-Post 3"));
+        assert_eq!(s.on(floor(Some("Post 4"))), [Out::Finish]);
+        assert_eq!(s.pass(300, Some("Post 4")), []);
+        assert!(s.m.plays("d-Post 3") && !s.m.plays("d-Post 4"), "late packets still belong to the first");
+        assert!(!s.m.waits("d-Post 3") && s.m.waits("d-Post 4"));
+        assert_eq!(s.on(In::Released), [key("Post 4")]);
+        assert!(!s.m.plays("d-Post 3") && s.m.plays("d-Post 4"));
+        assert!(!s.m.waits("d-Post 4"));
+    }
+
+    #[test]
+    fn a_lost_room_or_the_gateway_ends_the_rest_at_once() {
+        let mut s = Sim::keyed();
+        s.on(floor(None));
+        assert_eq!(s.on(In::Room(false)), [Out::Unkey]);
+        assert!(!s.m.plays("d-Post 3"));
+        let mut s = Sim::keyed();
+        s.on(floor(Some("Post 4")));
+        assert_eq!(s.on(In::Unkeyed), []);
+        assert_eq!(s.pass(50, Some("Post 4")), [key("Post 4")], "that was not about the next speaker");
+    }
+
+    #[test]
+    fn the_rest_of_the_own_transmission_does_not_ask_for_the_floor() {
+        let mut s = Sim::keyed();
+        s.on(floor(None));
+        assert_eq!(s.on(In::Radio(true)), []);
+        assert_eq!(s.pass(600, None), []);
+        assert_eq!(s.on(In::Released), []);
+        assert_eq!(s.pass(250, None), []);
+        assert_eq!(s.pass(50, None), [asks(10)]);
     }
 
     #[test]
@@ -604,7 +679,8 @@ mod tests {
     fn silence_of_the_holder_unkeys_the_radio() {
         let mut s = Sim::keyed();
         assert_eq!(s.pass(950, None), []);
-        assert_eq!(s.pass(50, None), [Out::Unkey]);
+        assert_eq!(s.pass(50, None), [Out::Finish]);
+        s.on(In::Released);
         assert_eq!(s.pass(5_000, None), []);
         assert_eq!(s.on(voice("Post 3")), [key("Post 3")]);
     }
@@ -627,7 +703,8 @@ mod tests {
         let mut s = Sim::keyed();
         assert_eq!(s.on(In::Radio(true)), []);
         assert_eq!(s.pass(1_000, Some("Post 3")), []);
-        assert_eq!(s.on(floor(None)), [Out::Unkey]);
+        assert_eq!(s.on(floor(None)), [Out::Finish]);
+        s.on(In::Released);
         assert_eq!(s.pass(1_000, None), [], "the squelch closes late");
         s.on(In::Radio(false));
         assert_eq!(s.on(In::Radio(true)), [asks(10)], "that is somebody");
@@ -637,6 +714,7 @@ mod tests {
     fn a_quick_answer_on_the_radio_is_heard() {
         let mut s = Sim::keyed();
         s.on(floor(None));
+        s.on(In::Released);
         assert_eq!(s.on(In::Radio(true)), [], "it can still be the own transmission");
         assert_eq!(s.pass(300, None), [asks(10)]);
     }

@@ -1,9 +1,8 @@
 //! Radios as members of voice groups, together with phones and PoC radios.
 //!
 //! One task per radio connects to the voice server and to the group's LiveKit room. What the radio
-//! receives goes to the group. What the group says keys the radio, if the configuration allows it;
-//! as everywhere in the gateway, that is a simulation until there is a physical PTT adapter, and
-//! nothing is played back. [`member`] decides, this file carries out.
+//! receives goes to the group. What the group says keys the radio, if the configuration allows it,
+//! and is played to a radio with a physical PTT. [`member`] decides, this file carries out.
 //!
 //! Trouble here never makes the gateway "not ready": the radios work without the voice server.
 
@@ -17,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use radlink_audio::stream::ListenFn;
-use radlink_config::{VoiceConfig, VoiceRadio};
+use radlink_audio::stream::{ListenFn, PlayFn};
+use radlink_config::{GatewayConfig, PttMethod, VoiceRadio};
 use radlink_media::{Event, Message, Room, Socket, FRAME, RATE};
 use radlink_ptt::RadioId;
 use serde_json::{json, Value};
@@ -26,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::{lock, Core};
 use member::{FromServer, In, Member, Out};
-use sound::{Frames, Gate};
+use sound::{Frames, Gate, Outlet};
 
 const TICK: Duration = Duration::from_millis(20);
 /// The server sends a ping every 5 seconds.
@@ -38,6 +37,11 @@ const LOOK: Duration = Duration::from_secs(2);
 /// A token that the server does not know is tried again, in case the server was wrong.
 const REFUSED: Duration = Duration::from_secs(60);
 
+/// Sound can arrive after the message that the person has finished. Later, the media server sends
+/// only silence, for about a second.
+const LATE: Duration = Duration::from_millis(100);
+const NO_SOUND: &str = "the output of its sound card is not running";
+
 type Block = (Vec<f32>, u32);
 
 /// What the rest of the gateway sees of a radio in a voice group.
@@ -45,6 +49,7 @@ pub struct Line {
     transmit: bool,
     sound: mpsc::Sender<Block>,
     simulated: watch::Sender<bool>,
+    outlet: Option<Outlet>,
     view: Arc<Mutex<View>>,
 }
 
@@ -71,16 +76,27 @@ impl Line {
         })
     }
 
+    /// For the playback stream of the radio. Only if it really transmits the group: with a simulated
+    /// PTT, the sound alone could key a radio that has VOX.
+    pub fn player(&self) -> Option<PlayFn> {
+        self.outlet.as_ref().map(Outlet::player)
+    }
+
     /// Pretends that the radio receives a tone.
     pub fn simulate(&self, receiving: bool) {
         self.simulated.send_replace(receiving);
     }
 }
 
-/// Starts one task per radio. Needs a Tokio runtime.
-pub fn start(voice: &VoiceConfig, config: &Path, core: &Arc<Mutex<Core>>) -> HashMap<u8, Line> {
+/// Starts one task per radio in `[voice]`. `file` is the configuration file. Needs a Tokio runtime.
+pub fn start(cfg: &GatewayConfig, file: &Path, core: &Arc<Mutex<Core>>) -> HashMap<u8, Line> {
     let mut lines = HashMap::new();
+    let Some(voice) = &cfg.voice else { return lines };
     for radio in &voice.radios {
+        let outlet = match cfg.radios.iter().find(|r| r.id == radio.radio).map(|r| &r.ptt) {
+            Some(PttMethod::Serial { lead_ms, .. }) if radio.transmit => Some(Outlet::new(*lead_ms)),
+            _ => None,
+        };
         let (sound, blocks) = mpsc::channel(64);
         let (simulated, sim) = watch::channel(false);
         let view = Arc::new(Mutex::new(View { state: "offline", ..View::default() }));
@@ -98,11 +114,15 @@ pub fn start(voice: &VoiceConfig, config: &Path, core: &Arc<Mutex<Core>>) -> Has
             speaking: false,
             receiving: false,
             keyed: None,
+            outlet: outlet.clone(),
+            heard: None,
+            next: vec![],
+            finish: None,
             problem: None,
             view: view.clone(),
         };
-        tokio::spawn(link.run(voice.server.clone(), token_file(config, radio.radio)));
-        lines.insert(radio.radio, Line { transmit: radio.transmit, sound, simulated, view });
+        tokio::spawn(link.run(voice.server.clone(), token_file(file, radio.radio)));
+        lines.insert(radio.radio, Line { transmit: radio.transmit, sound, simulated, outlet, view });
     }
     lines
 }
@@ -123,6 +143,13 @@ struct Link {
     receiving: bool,
     /// Start of the transmission that the group has caused.
     keyed: Option<Instant>,
+    outlet: Option<Outlet>,
+    /// New sound of the person whom the radio transmits.
+    heard: Option<Vec<i16>>,
+    /// Sound of the next person, who does not wait for the rest of the last one.
+    next: Vec<i16>,
+    /// When the person has finished. The rest is still being played.
+    finish: Option<Instant>,
     problem: Option<String>,
     view: Arc<Mutex<View>>,
 }
@@ -253,7 +280,16 @@ impl Link {
                 self.problem = None;
                 In::Room(true)
             }
-            Event::Voice { device, .. } => In::Voice(device),
+            Event::Voice { device, pcm } => {
+                let out = self.member.handle(In::Voice(device.clone()), Instant::now());
+                let late = self.finish.is_some_and(|t| t.elapsed() > LATE);
+                if self.member.plays(&device) && !late {
+                    self.heard = Some(pcm);
+                } else if self.member.waits(&device) {
+                    self.next.extend(pcm);
+                }
+                return out;
+            }
             Event::Ended(why) => {
                 self.room = None;
                 self.problem = Some(why);
@@ -287,10 +323,22 @@ impl Link {
             let core = lock(&self.core);
             if self.keyed.is_some_and(|since| !core.voice_keyed(id, since)) {
                 self.keyed = None;
+                self.finish = None;
+                self.outlet.iter().for_each(Outlet::stop);
                 out = self.member.handle(In::Unkeyed, now);
             }
             core.fleet.is_tx(RadioId(id))
         };
+        if let (Some(o), Some(_)) = (&self.outlet, self.keyed) {
+            if !o.alive(now) {
+                self.problem = Some(format!("the transmission was ended; {NO_SOUND}"));
+                self.release(now);
+                out.extend(self.member.handle(In::Unkeyed, now));
+            } else if self.finish.is_some_and(|t| now >= t + o.rest() || o.done(now)) {
+                self.release(now);
+                out.extend(self.member.handle(In::Released, now));
+            }
+        }
         // While somebody at the dashboard transmits, the receiver hears only that. The own
         // transmissions are known to the member.
         let receiving = self.gate.is_open(now) && (!transmits || self.keyed.is_some());
@@ -299,6 +347,14 @@ impl Link {
             out.extend(self.member.handle(In::Radio(receiving), now));
         }
         out
+    }
+
+    fn release(&mut self, now: Instant) {
+        if let Some(since) = self.keyed.take() {
+            lock(&self.core).voice_unkey(self.radio.radio, since, now);
+        }
+        self.finish = None;
+        self.outlet.iter().for_each(Outlet::stop);
     }
 
     async fn perform(&mut self, mut todo: Vec<Out>, socket: Option<&mut Socket>) -> Result<(), String> {
@@ -321,22 +377,41 @@ impl Link {
                         }
                     }
                     Out::Key(speaker) => {
-                        let result = lock(&self.core).voice_key(id, &speaker.name, now);
+                        // Without sound it would only block the channel.
+                        let result = match &self.outlet {
+                            Some(o) if !o.alive(now) => Err(NO_SOUND.to_string()),
+                            _ => lock(&self.core).voice_key(id, &speaker.name, now),
+                        };
                         match result {
-                            Ok(()) => (self.keyed, self.problem) = (Some(now), None),
+                            Ok(()) => {
+                                (self.keyed, self.problem) = (Some(now), None);
+                                if let Some(o) = &self.outlet {
+                                    o.start();
+                                    o.push(&self.next);
+                                }
+                            }
                             Err(why) => {
                                 self.problem = Some(format!("{} was not transmitted; {why}", speaker.name));
                                 todo.extend(self.member.handle(In::KeyRefused, now));
                             }
                         }
                     }
-                    Out::Unkey => {
-                        if let Some(since) = self.keyed.take() {
-                            lock(&self.core).voice_unkey(id, since, now);
+                    Out::Finish => match &self.outlet {
+                        Some(o) if self.keyed.is_some() => self.finish = Some(now),
+                        _ => {
+                            self.release(now);
+                            todo.extend(self.member.handle(In::Released, now));
                         }
-                    }
+                    },
+                    Out::Unkey => self.release(now),
                 }
             }
+        }
+        if let (Some(o), Some(pcm), Some(_)) = (&self.outlet, self.heard.take(), self.keyed) {
+            o.push(&pcm);
+        }
+        if self.finish.is_none() {
+            self.next.clear();
         }
         let Some(socket) = socket else { return Ok(()) };
         for text in send {
@@ -405,9 +480,12 @@ mod tests {
     use super::*;
     use crate::tests::{app_with, call, OPER};
     use crate::AppState;
+    use radlink_config::SerialLine;
+    use radlink_ptt::{mock::MockPtt, Backend, PttError, PttLine};
     use radlink_service::auth::hash_token;
     use radlink_service::testing::{tmp, write_file, TempDir};
     use radlink_voice::{config as server_config, server};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const ADMIN: &str = "admin-token-for-tests-0000000000000000";
 
@@ -618,14 +696,26 @@ mod tests {
 
     /// Radio 1 of a gateway is in the group "Ops".
     async fn gateway(s: &Server, transmit: bool) -> (AppState, String) {
+        gateway_with(s, transmit, None).await
+    }
+
+    /// With `line`, the PTT of radio 1 is a physical one.
+    async fn gateway_with(s: &Server, transmit: bool, line: Option<Timed>) -> (AppState, String) {
         let config = s.config();
         let group = s.admin("POST", "/api/groups", json!({ "name": "Ops" })).await["id"].as_str().unwrap().to_string();
         let code = s.code(&s.device("Radio VHF", &[&group]).await).await;
         join_as(&config, "1", &code).await.unwrap();
         let mut app = app_with(|_| {});
-        let mut voice = radlink_config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap().voice.unwrap();
-        voice.radios[0].transmit = transmit;
-        app.voice = Arc::new(start(&voice, &config, &app.core));
+        let mut cfg = radlink_config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        cfg.voice.as_mut().unwrap().radios[0].transmit = transmit;
+        if let Some(line) = line {
+            cfg.radios[0].ptt = serial();
+            let core = Core::with_lines(&cfg, |r| {
+                Ok(if r.id == 1 { Box::new(line.clone()) as Box<dyn PttLine> } else { Box::new(MockPtt::default()) })
+            });
+            app.core = Arc::new(Mutex::new(core.unwrap()));
+        }
+        app.voice = Arc::new(start(&cfg, &config, &app.core));
         let core = app.core.clone();
         tokio::spawn(async move {
             loop {
@@ -655,6 +745,164 @@ mod tests {
         }
     }
 
+    const LEAD: u32 = 200;
+
+    fn serial() -> PttMethod {
+        PttMethod::Serial { port: "COM3".into(), line: SerialLine::Rts, lead_ms: LEAD }
+    }
+
+    /// A physical PTT that notes when it changes.
+    #[derive(Clone, Default)]
+    struct Timed(Arc<Mutex<Vec<(bool, Instant)>>>);
+
+    impl PttLine for Timed {
+        fn set(&mut self, on: bool) -> Result<(), PttError> {
+            let mut all = lock(&self.0);
+            if all.last().is_none_or(|(last, _)| *last != on) {
+                all.push((on, Instant::now()));
+            }
+            Ok(())
+        }
+        fn backend(&self) -> Backend {
+            Backend::Hardware
+        }
+    }
+
+    impl Timed {
+        /// Beginning and end of each transmission.
+        fn all(&self) -> Vec<(Instant, Instant)> {
+            let all = lock(&self.0);
+            assert!(!all[0].0, "released first");
+            all[1..].chunks_exact(2).map(|c| (c[0].1, c[1].1)).collect()
+        }
+    }
+
+    /// A sound card, and the times at which it played something.
+    struct Card {
+        running: Arc<AtomicBool>,
+        loud: Arc<Mutex<Vec<Instant>>>,
+    }
+
+    impl Card {
+        fn on(app: &AppState) -> Self {
+            let c = Self { running: Arc::new(AtomicBool::new(true)), loud: Arc::default() };
+            let mut play = app.voice[&1].player().expect("nothing is played to this radio");
+            let (running, loud) = (c.running.clone(), c.loud.clone());
+            std::thread::spawn(move || {
+                let (start, mut n) = (Instant::now(), 0);
+                while running.load(Ordering::Relaxed) {
+                    let mut block = [0.0; FRAME];
+                    play(&mut block, RATE);
+                    if block.iter().any(|s: &f32| s.abs() > 0.05) {
+                        lock(&loud).push(Instant::now());
+                    }
+                    n += 1;
+                    std::thread::sleep((start + TICK * n).saturating_duration_since(Instant::now()));
+                }
+            });
+            c
+        }
+        fn during(&self, (from, to): (Instant, Instant)) -> Vec<Instant> {
+            lock(&self.loud).iter().copied().filter(|t| (from..=to).contains(t)).collect()
+        }
+    }
+
+    impl Drop for Card {
+        fn drop(&mut self) {
+            self.running.store(false, Ordering::Relaxed);
+        }
+    }
+
+    #[tokio::test]
+    async fn sound_goes_only_to_a_radio_that_really_transmits_the_group() {
+        let d = tmp("voice-player");
+        let core = app_with(|_| {}).core;
+        let lines = |ptt: PttMethod, transmit: bool| {
+            let voice = "[voice]\nserver = \"http://127.0.0.1:9\"\n[[voice.radios]]\nradio = 1\n";
+            let text = format!("{}\n{voice}", include_str!("../../../../configs/gateway.example.toml"));
+            let mut c = radlink_config::parse(&text.replace("capture = false", "capture = true")).unwrap();
+            c.radios[0].ptt = ptt;
+            c.voice.as_mut().unwrap().radios[0].transmit = transmit;
+            start(&c, &d.0.join("gateway.toml"), &core)[&1].player().is_some()
+        };
+        assert!(lines(serial(), true));
+        assert!(!lines(serial(), false));
+        assert!(!lines(PttMethod::Unverified, true), "a radio with VOX would transmit it");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_radio_plays_the_group_only_while_it_transmits() {
+        let Some(livekit) = livekit() else { return };
+        let s = Server::start("play", &livekit).await;
+        let line = Timed::default();
+        let (app, group) = gateway_with(&s, true, Some(line.clone())).await;
+        let mut a = Phone::join(&s, "Post 3", &group).await;
+        let mut b = Phone::join(&s, "Post 4", &group).await;
+        let card = Card::on(&app);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        a.speak(Duration::from_secs(1)).await;
+        a.let_go();
+        // At once, while the rest of the first is still being played.
+        b.told(holder(Some("Post 3"))).await;
+        b.told(holder(None)).await;
+        b.speak(Duration::from_secs(1)).await;
+        b.let_go();
+        b.told(holder(None)).await;
+        until(&app, 2, |v| v["state"] == "connected").await;
+
+        let all = line.all();
+        assert_eq!(all.len(), 2, "each person has a transmission of their own");
+        let mut inside = 0;
+        for t in &all {
+            let loud = card.during(*t);
+            let ms = |a: Instant, b: Instant| b.saturating_duration_since(a).as_millis();
+            let (lead, rest) = (ms(t.0, loud[0]), ms(*loud.last().unwrap(), t.1));
+            eprintln!("transmission: {lead} ms lead, {} packets, {rest} ms after the last", loud.len());
+            assert!((180..=350).contains(&lead), "{lead} ms from the PTT to the sound");
+            assert!(rest <= 250, "{rest} ms of silence at the end");
+            assert!(loud.len() >= 47, "{} of 50 packets", loud.len());
+            inside += loud.len();
+        }
+        assert_eq!(inside, lock(&card.loud).len(), "no sound without the PTT");
+        let (_, log) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
+        let who: Vec<&str> = log.as_array().unwrap().iter().filter_map(|e| e["operator"].as_str()).collect();
+        assert!(who.contains(&"voice: Post 3") && who.contains(&"voice: Post 4"), "{log}");
+
+        a.speak(Duration::from_millis(600)).await;
+        assert!(transmits(&app));
+        call(&app, "POST", "/api/tx/emergency-release", Some(OPER), Some("a"), Some(json!({}))).await;
+        a.go_on(Duration::from_millis(400)).await;
+        let end = line.all()[2].1 + Duration::from_millis(60);
+        assert!(lock(&card.loud).iter().all(|t| *t < end), "the sound ends with the PTT");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_a_running_sound_card_the_radio_does_not_transmit() {
+        let Some(livekit) = livekit() else { return };
+        let s = Server::start("mute", &livekit).await;
+        let line = Timed::default();
+        let (app, group) = gateway_with(&s, true, Some(line.clone())).await;
+        let mut phone = Phone::join(&s, "Post 3", &group).await;
+        let problem = |v: &Value| v["problem"].as_str().is_some_and(|p| p.contains("sound card"));
+
+        phone.speak(Duration::from_millis(500)).await;
+        until(&app, 1, problem).await;
+        assert!(line.all().is_empty(), "never keyed");
+        phone.let_go();
+        phone.told(holder(None)).await;
+
+        let card = Card::on(&app);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        phone.speak(Duration::from_millis(500)).await;
+        assert!(transmits(&app));
+        drop(card);
+        phone.go_on(Duration::from_secs(1)).await;
+        assert!(!transmits(&app), "the sound card stopped while the person went on");
+        until(&app, 1, problem).await;
+        assert_eq!(line.all().len(), 1, "and it does not start again");
+    }
+
     async fn sim_rx(app: &AppState, active: bool) {
         let body = json!({ "radio": 1, "active": active });
         assert_eq!(call(app, "POST", "/api/sim/rx", Some(OPER), Some("a"), Some(body)).await.0, 200);
@@ -672,11 +920,11 @@ mod tests {
     async fn joining_needs_no_restart_not_even_after_a_removal() {
         let s = Server::start("again", "http://127.0.0.1:9").await;
         let config = s.config();
-        let voice = radlink_config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap().voice.unwrap();
+        let cfg = radlink_config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap();
         let mut app = app_with(|_| {});
         let file = token_file(&config, 1);
         std::fs::create_dir(&file).unwrap();
-        app.voice = Arc::new(start(&voice, &config, &app.core));
+        app.voice = Arc::new(start(&cfg, &config, &app.core));
         let problem = |text: &'static str| move |v: &Value| v["problem"].as_str().is_some_and(|p| p.contains(text));
         until(&app, 1, problem("cannot read")).await;
         std::fs::remove_dir(&file).unwrap();

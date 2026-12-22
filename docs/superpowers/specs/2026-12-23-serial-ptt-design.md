@@ -35,7 +35,7 @@ Not goals: CM108 GPIO, VOX, audio from one radio to the other on the same gatewa
 **The voice.**
 - Played only while the group keys this radio, only for a physical PTT, and only from the person who has the permission.
 - `lead_ms` of silence come first: a radio needs a moment until it transmits. The same delay evens out the network.
-- When the person lets go, the PTT stays on until the delayed rest has been played, at most `lead_ms` + 0.5 s.
+- When the person lets go, the PTT stays on until the delayed rest has been played, at most `lead_ms` + 1 s. Somebody who speaks meanwhile is transmitted right after that, from the beginning, with a record of their own.
 - If the sound output does not run, the radio is not keyed; if it stops, the PTT is released. A carrier without voice only blocks the channel.
 - Two radios can share a stereo card, as for receiving.
 
