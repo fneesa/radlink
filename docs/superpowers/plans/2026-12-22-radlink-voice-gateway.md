@@ -6,7 +6,7 @@
 
 **Architecture:** A new crate `radlink-media` joins a LiveKit room with str0m and libopus. The gateway gets a module `voice`: a control connection to `radlink-voice`, a pure state machine per radio, and a task that connects both with the sound card and with the gateway's core. The core decides about every transmission, as for a local request.
 
-**Tech Stack:** Rust, str0m 0.26 (`rust-crypto`), livekit-protocol 0.13, opus 0.4 (libopus, cmake), tokio-tungstenite 0.29 (rustls with ring).
+**Tech Stack:** Rust, str0m 0.26 (`aws-lc-rs`), livekit-protocol 0.13, opus 0.4 (libopus, cmake), tokio-tungstenite 0.29 (rustls with ring).
 
 **Spec:** `docs/superpowers/specs/2026-12-22-radlink-client-design.md`, sections "What parts 2 and 3 will rely on" and "Part 2: the engine"
 

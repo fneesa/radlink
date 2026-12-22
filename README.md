@@ -73,7 +73,7 @@ The gateway does not join voice groups yet; that is the next step. RADLINK is no
 
 ## 🚀 Quick start
 
-You need a stable [Rust toolchain](https://rustup.rs). On Debian or Ubuntu also run `sudo apt install libasound2-dev pkg-config`.
+You need a stable [Rust toolchain](https://rustup.rs). On Debian or Ubuntu also run `sudo apt install libasound2-dev pkg-config cmake`.
 
 **Gateway** (simulated) → <http://127.0.0.1:8100>
 
