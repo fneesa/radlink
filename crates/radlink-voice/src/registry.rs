@@ -4,8 +4,7 @@
 //! A change is written first and counts only if that worked.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -102,19 +101,9 @@ fn clean_name<'a>(name: &str, taken: impl Iterator<Item = &'a str>) -> Result<St
 }
 
 fn write(path: &Path, s: &Stored) -> Result<(), String> {
-    let run = || -> std::io::Result<()> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".new");
-        let mut o = OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let mut f = o.open(&tmp)?;
-        f.write_all(serde_json::to_string_pretty(s)?.as_bytes())?;
-        f.sync_all()?;
-        fs::rename(&tmp, path)
-    };
-    run().map_err(|e| format!("{}: {e}", path.display()))
+    let bad = |e: String| format!("{}: {e}", path.display());
+    let text = serde_json::to_string_pretty(s).map_err(|e| bad(e.to_string()))?;
+    radlink_service::write_private(path, text.as_bytes()).map_err(|e| bad(e.to_string()))
 }
 
 impl Registry {

@@ -13,7 +13,7 @@ Status: the software is in place, but there is no hardware integration: PTT is s
 | G-05 | The repo and the application use **English** (code, comments, UI text, docs). | Owner |
 | G-06 | The project is licensed under **Apache-2.0** (2026-12-22). | Owner |
 | G-07 | A third product line, **Voice**: an own app for Android PoC handhelds and phones, with a self-hosted LiveKit for the sound (2026-12-22). This replaces "no WebRTC" below for this line only; still no SIP and no PBX. | Owner |
-| G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Not built yet. | Owner |
+| G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Built, with simulated transmission: [VOICE](VOICE.md). | Owner |
 
 ## Decisions from the Gateway master prompt (baseline)
 
@@ -55,6 +55,8 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows:
 | Profile export *(2026-12-22)* | The Programming web interface writes a profile from what a person enters, always `unverified`. The GPUI desktop app does not have it | No radio can be read yet |
 | Several gateways *(2026-12-22)* | The overview is a mode of the gateway program and talks only to PostgreSQL. It cannot key a radio, and only proposes configurations | No open ports at radio sites, no second program to maintain, and a hacked centre cannot transmit |
 | Conflicts *(2026-12-22)* | A proposal names the configuration it was made from. If the gateway has another one by now, it is refused, not merged | A central change must not silently undo a local one |
+| Radios in voice groups *(2026-12-22)* | The gateway joins as a member like a phone and connects outwards only. `str0m` does WebRTC inside the gateway, not the LiveKit SDK | No open port at a radio site. Measured: 10 instead of 30 MB, no prebuilt binary of others, no newer C++ compiler. The price: own signalling code, and no voice over TCP |
+| Group to radio *(2026-12-22)* | Off by default. Only while the person with the permission sends sound, and only through the same checks as a person at the dashboard | A stranger or a broken connection must not key a transmitter |
 | Alerts *(2026-12-22)* | A webhook, from the gateway or the centre | Works with most chat and paging services without an account in RADLINK |
 
 What was confirmed, fixed and tested is in [AUDIT-2026-12-22](AUDIT-2026-12-22.md).

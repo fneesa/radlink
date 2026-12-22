@@ -33,7 +33,7 @@ Set `[auth] tokens_file = "configs/tokens"`. The file is re-read every 2 seconds
 
 ## Voice server
 
-The voice server is a separate program for the open internet, so other rules apply than for the gateway. It cannot reach a gateway or a radio.
+The voice server is a separate program for the open internet, so other rules apply than for the gateway. It cannot connect to a gateway: a gateway connects to it, as a member like a phone.
 
 | Threat | Handling |
 |---|---|
@@ -44,6 +44,10 @@ The voice server is a separate program for the open internet, so other rules app
 | The connection is read on the way | HTTPS and encrypted voice; the app refuses anything else. LiveKit itself could hear the voice, so run it on your own machine |
 | LiveKit is reached directly | It listens on `127.0.0.1`; from outside only `/rtc` and the voice ports are open |
 | A false app or update | The app only shows that there is a new version. Android accepts it only with the same signing key |
+
+### Radios in voice groups
+
+If a radio may transmit what its group says (`transmit = true`, off by default), then whoever administers the voice server decides who can make it transmit. The gateway still applies its own rules: interlock, time limit, audit, emergency release. The token of a radio is in `voice-<radio>.token` beside the configuration, readable for the service only; removing the device on the voice server makes it useless. `[voice]` cannot be changed by a proposal from the centre.
 
 ## Audit log
 

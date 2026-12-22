@@ -78,6 +78,7 @@ pub fn check(current: &str, proposed: &str) -> Result<String, String> {
         ("[network]", old.network == new.network),
         ("[archive]", old.archive == new.archive),
         ("[alerts]", old.alerts == new.alerts),
+        ("[voice]", old.voice == new.voice),
     ] {
         if !same {
             return Err(format!("{what} can only be changed on the gateway itself"));
@@ -216,14 +217,20 @@ pub mod tests {
     #[test]
     fn a_proposal_cannot_touch_access_or_enable_a_radio() {
         let old = example();
+        let old = old.replace("capture = false", "capture = true");
         for (from, to, word) in [
             ("gateway_id = \"gateway-01\"", "gateway_id = \"other\"", "gateway_id"),
             ("RADLINK_ADMIN_TOKEN", "RADLINK_X_TOKEN", "[auth]"),
             ("remote_access = \"disabled\"", "remote_access = \"behind_tls_proxy\"", "[network]"),
+            (
+                "[[radios]]",
+                "[voice]\nserver = \"https://v.example.org\"\n[[voice.radios]]\nradio = 1\n[[radios]]",
+                "[voice]",
+            ),
             ("monitor_only", "controlled_bridge", "PTT"),
             ("max_tx_secs = 60", "max_tx_secs = 0", "max_tx_secs"),
         ] {
-            let new = old.replace(from, to);
+            let new = old.replacen(from, to, 1);
             assert_ne!(old, new, "{from}");
             match proposal(&old, new).state(&old) {
                 State::Invalid(m) => assert!(m.contains(word) || m.contains("unverified"), "{m}"),

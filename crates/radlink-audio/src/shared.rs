@@ -244,4 +244,17 @@ mod tests {
         let last = |s: &StreamSession| s.recent().unwrap().samples.last().copied();
         assert_eq!((last(&l), last(&r)), (Some(0.5), Some(0.25)));
     }
+
+    #[test]
+    fn a_listener_gets_only_its_own_side() {
+        let f = Fake::new(2);
+        let hub = Hub::new(Box::new(f.clone()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let listener = move |s: &[f32], _: u32| tx.send(s.to_vec()).unwrap();
+        let mut r = StreamSession::capture(hub.tap(Some(Channel::Right))).listen(Box::new(listener));
+        r.set_device(Some("card"));
+        r.poll(Instant::now());
+        f.send(&[0.5, 0.1, 0.5, 0.2]);
+        assert_eq!(rx.recv().unwrap(), [0.1, 0.2]);
+    }
 }

@@ -1,6 +1,6 @@
 # Installing the voice server
 
-`radlink-voice` connects the RADLINK app on PoC handhelds and phones. It runs on **one Linux server that everybody can reach**, for example a small rented one. LiveKit carries the voice, Caddy gets the certificate; both come with the package.
+`radlink-voice` connects the RADLINK app on PoC handhelds and phones, and [radios on a gateway](https://github.com/fneesa/radlink/blob/main/docs/gateway/VOICE.md). It runs on **one Linux server that everybody can reach**, for example a small rented one. LiveKit carries the voice, Caddy gets the certificate; both come with the package.
 
 ## You need
 

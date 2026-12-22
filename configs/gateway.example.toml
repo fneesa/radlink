@@ -34,6 +34,16 @@ capture = false                  # true: open capture streams, show levels, and 
 # url_file = "configs/alert-url"      # https://...
 # format = "json"                     # or "text"
 
+# Make radios members of voice groups, together with phones and PoC radios (docs/gateway/VOICE.md).
+# Each radio joins once: radlink-gateway --join-voice <radio> <code from the voice server>
+# [voice]
+# server = "https://voice.example.org"
+# [[voice.radios]]
+# radio = 1
+# transmit = false                    # true: also transmit what the group says
+# open_dbfs = -45                     # sound above this level counts as a received signal
+# hang_ms = 600                       # and so long after it
+
 # Sound cards: internal, USB or any mix. `auto` uses the only real card of this computer and chooses
 # nothing if that is not certain. `--setup-audio` replaces it with, for example:
 #   by_path = "pci-0000:00:14.0-usb-2"   # the place of the card, see --list-audio

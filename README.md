@@ -29,7 +29,7 @@ RADLINK has three products for VHF/UHF radio operators:
 
 They share one flow: **configure a radio in Programming → export a radio profile → load it into the Gateway.** Profile export from Programming is not built yet; the Gateway can already check and merge a profile.
 
-The gateway does not join voice groups yet; that is the next step. RADLINK is not a PBX or SIP product.
+A radio on a gateway can be a [member of a voice group](docs/gateway/VOICE.md), so that people with a conventional radio talk with people who have a phone or a PoC handheld. RADLINK is not a PBX or SIP product.
 
 <div align="center">
 
@@ -53,6 +53,7 @@ The gateway does not join voice groups yet; that is the next step. RADLINK is no
 **Voice**
 
 - **One speaks, the others listen.** The server decides who may speak, and a transmission ends after a time limit or a lost connection
+- **Conventional radios in the same groups**, through a gateway; transmitting on the radio is simulated for now
 - **PTT button of the handheld**, learned by pressing it, also with the screen off where the device allows it
 - **Joining with a QR code** that works once; a lost device is removed at once
 - **Your own server.** No voice is stored, and the microphone is off unless you speak
@@ -73,7 +74,7 @@ The gateway does not join voice groups yet; that is the next step. RADLINK is no
 
 ## 🚀 Quick start
 
-You need a stable [Rust toolchain](https://rustup.rs). On Debian or Ubuntu also run `sudo apt install libasound2-dev pkg-config`.
+You need a stable [Rust toolchain](https://rustup.rs). On Debian or Ubuntu also run `sudo apt install libasound2-dev pkg-config cmake`.
 
 **Gateway** (simulated) → <http://127.0.0.1:8100>
 
@@ -146,7 +147,7 @@ Send `Authorization: Bearer <token>`. With the shared tokens, commands also need
 | `GET /api/audit` · `GET /api/incidents` | operator | Recent events · problems only |
 | `POST /api/tx/request` · `/release` · `/emergency-release` | operator | PTT |
 | `GET /api/tone` · `POST /api/tone/detect` · `/select` · `/confirm` | operator | AutoTone |
-| `POST /api/sim/rx` | operator | Simulate a received signal |
+| `POST /api/sim/rx` | operator | Simulate a received signal; the voice group of the radio hears a test tone |
 | `POST /api/tx/clear-fault` | admin | Return a checked radio to service |
 | `GET /api/audit/export` | admin | Export with operator names replaced |
 | `GET /api/config` · `POST /api/config/validate` · `/merge-profile` | admin | Read, check and merge; never applied while running |
@@ -201,6 +202,7 @@ Audio capture and the PTT watchdog run apart from HTTP requests, so a slow reque
 | `radlink-audio` | Devices, capture and playback streams, level analysis |
 | `radlink-gateway` | Server, access control, dashboard, audit log |
 | `radlink-service` | Login and audit log for the gateway and the voice server |
+| `radlink-media` | A LiveKit room for sound, for the gateway |
 | `radlink-voice` | Voice server: devices, groups, who may speak, admin page |
 | `radlink-updater` | Signs releases and installs them on Windows |
 
@@ -238,7 +240,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Linux service package | 🧪 Installed in a Debian 13 VM · not on a real machine yet |
 | Proxmox container script | 🧪 Dry run only · not on a real Proxmox host yet |
 | Voice server and Android app | 🧪 Emulators with Android 9 and 15, real LiveKit · no real handheld, no mobile network |
-| Radios in voice groups | ⏳ Planned, first with a simulated radio |
+| Radios in voice groups | 🧪 Both ways with the app in an emulator · simulated receiver and PTT, no playback, no real radio |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
 ## 🗺️ Roadmap
@@ -253,7 +255,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [x] Windows installer and service, with automatic updates
 - [x] Central audit archive in PostgreSQL for one or more gateways
 - [x] Voice server and app for Android PoC handhelds and phones
-- [ ] Radios on a gateway as members of a voice group
+- [x] Radios on a gateway as members of a voice group (simulated transmission)
 - [x] Several gateways on one page, with alerts and configuration proposals
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.
@@ -265,7 +267,8 @@ Testing with real hardware helps most: the [test record template](docs/gateway/H
 | [Operations](docs/gateway/OPERATIONS.md) | [Product summary](docs/programming/00-prd-summary.md) | [Installing the server](docs/voice/INSTALL.md) |
 | [Security](docs/gateway/SECURITY.md) | [Architecture and detection](docs/programming/01-architecture-and-detection-flow.md) | [Devices](docs/voice/DEVICES.md) |
 | [Decisions](docs/gateway/DECISIONS.md) | [Test plan](docs/programming/04-test-plan.md) | [Privacy](docs/voice/PRIVACY.md) |
-| [Technical audit](docs/gateway/AUDIT-2026-12-22.md) | [Risks and decisions](docs/programming/05-risks-and-decisions.md) | |
+| [Radios in voice groups](docs/gateway/VOICE.md) | [Risks and decisions](docs/programming/05-risks-and-decisions.md) | |
+| [Technical audit](docs/gateway/AUDIT-2026-12-22.md) | | |
 
 ## 🤝 Contributing
 

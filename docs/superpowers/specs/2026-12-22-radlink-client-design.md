@@ -187,6 +187,27 @@ Radio sites and phones need no open port.
 - Lead time, hang time, tail guard and high-pass filter are settings per radio, in part 2.
 - The LiveKit library for Rust brings a large C++ part. Part 2 starts by measuring whether it runs in the gateway or in a helper process, so that a crash there can never hold a PTT line.
 
+### Part 2: the engine, measured on 2026-12-22
+
+Two small programs did the same thing against LiveKit 1.14.1: two participants, one sends a tone, the other measures.
+
+| | LiveKit SDK for Rust 0.15.0 | str0m 0.26.0 with libopus |
+|---|---|---|
+| Delay from the first sample to the decoder's output | 54 to 74 ms, with jitter buffer | 9 to 13 ms, without one |
+| Processor, both participants | 5.4 to 5.7 % of a core | 4.0 % |
+| Memory | 26 MB | 12 MB |
+| Program | 30 MB | 9.6 MB |
+| To build | clang 21 (Debian 12 has none), and a prebuilt WebRTC of 156 MB that the build script does not verify | cmake |
+| Contains | FFmpeg (LGPL) and OpenH264 (patents), although only sound is used | neither |
+
+**Decision: str0m, inside the gateway.** The reason for a helper process was the large C++ part, and that is gone; only libopus is C. The PTT watchdog keeps its own task, and what the voice part may do is decided by the gateway's core, as for a local request.
+
+- The gateway speaks LiveKit's signalling itself, with LiveKit's published message definitions. Only what sound needs is implemented.
+- A broken connection is never repaired, only replaced. The app does the same.
+- The gateway needs outgoing UDP to the voice server. Voice over TCP, for sites that block UDP, is not included.
+
+**Until a physical PTT adapter is verified, transmitting for a group is simulated**, like everything the gateway does with PTT today. Voice from a radio to the group is real.
+
 ## Decisions this changes
 
 | Until now | New |

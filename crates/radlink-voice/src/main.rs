@@ -1,12 +1,6 @@
 //! `radlink-voice`: the server behind the RADLINK app. It decides who may speak in which group and
 //! gives access to LiveKit, which carries the voice.
 
-mod config;
-mod hub;
-mod livekit;
-mod registry;
-mod server;
-
 use std::error::Error;
 use std::io::Read;
 use std::net::SocketAddr;
@@ -15,6 +9,7 @@ use std::path::Path;
 use radlink_config::RemoteAccess;
 use radlink_service::http::{check_bind, stop_signal};
 use radlink_service::{audit_sink, auth};
+use radlink_voice::{config, server};
 
 const USAGE: &str = "usage: radlink-voice --config <file> [--addr 127.0.0.1:8300]
        radlink-voice --check <file>          checks a configuration file
