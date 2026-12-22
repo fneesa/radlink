@@ -116,6 +116,7 @@ JSON over `wss://<server>/v1/connect`, authenticated with the device token. The 
 | `select {group}` | `welcome {device, groups}` |
 | `floor_request {id}` | `access {group, url, token}` |
 | `floor_renew {id}` | `granted {id, limit_secs}` · `denied {id, reason}` |
+| | `renewed {id}`: the app closes the microphone if this stays away for 3 s |
 | `floor_release {id}` | `floor {group, holder}` · `revoked {id, reason}` |
 | | `members {group, online}` · `removed` |
 

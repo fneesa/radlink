@@ -67,6 +67,8 @@ pub enum ToApp {
     Welcome { device: String, groups: Vec<GroupInfo> },
     Access { group: Id, url: String, token: String },
     Granted { id: u64, limit_secs: u64 },
+    /// Without this the app has to assume that it lost the floor.
+    Renewed { id: u64 },
     Denied { id: u64, reason: Reason },
     Revoked { id: u64, reason: Reason },
     Floor { group: Id, holder: Option<Speaker> },
@@ -257,7 +259,7 @@ impl Hub {
             },
             FromApp::FloorRenew { id } => {
                 if self.floors.renew(&device, id, now) {
-                    return Vec::new();
+                    return vec![Out::Send(conn, ToApp::Renewed { id })];
                 }
                 // Either it has just run out, or the app missed that it did.
                 let mut out = self.tick(now);
@@ -629,7 +631,9 @@ mod tests {
         w.say(a, FromApp::FloorRequest { id: 1 });
         for _ in 0..59 {
             w.later(1000);
-            assert!(w.say(a, FromApp::FloorRenew { id: 1 }).is_empty());
+            let out = w.say(a, FromApp::FloorRenew { id: 1 });
+            assert_eq!(to(a, &out), [json!({"type": "renewed", "id": 1})], "so the app knows it still has the floor");
+            assert_eq!(out.len(), 1);
             assert!(w.hub.tick(w.t).is_empty());
         }
         w.later(1000);
