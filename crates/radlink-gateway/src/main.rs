@@ -178,7 +178,7 @@ struct Core {
     streams: HashMap<u8, StreamMetrics>,
     streams_at: Option<Instant>,
     /// Last stream state written to the audit, to log changes only.
-    stream_logged: HashMap<u8, StreamState>,
+    stream_logged: HashMap<(u8, &'static str), StreamState>,
     /// Streams to the radios that transmit a voice group.
     playing: HashMap<u8, StreamState>,
     tones: HashMap<u8, ToneSync>,
@@ -348,30 +348,26 @@ impl Core {
     fn update_streams(&mut self, now: Instant, all: Vec<(u8, StreamMetrics)>) {
         self.streams_at = Some(now);
         for (radio, m) in all {
-            let text = match &m.state {
-                StreamState::Active => Some(format!("radio {radio}: capture active")),
-                StreamState::Failed(e) => Some(format!("radio {radio}: capture failed: {e}")),
-                StreamState::Starting | StreamState::Stopped => None,
-            };
-            if let Some(text) = text.filter(|_| self.stream_logged.get(&radio) != Some(&m.state)) {
-                self.stream_logged.insert(radio, m.state.clone());
-                self.note(now, Kind::Stream, Some(radio), None, text);
-            }
+            self.log_stream(now, radio, "capture", &m.state);
             self.streams.insert(radio, m);
         }
     }
 
     fn update_playback(&mut self, now: Instant, radio: u8, state: &StreamState) {
-        if self.playing.get(&radio) == Some(state) {
-            return;
-        }
+        self.log_stream(now, radio, "playback", state);
         self.playing.insert(radio, state.clone());
+    }
+
+    fn log_stream(&mut self, now: Instant, radio: u8, what: &'static str, state: &StreamState) {
         let text = match state {
-            StreamState::Active => format!("radio {radio}: playback active"),
-            StreamState::Failed(e) => format!("radio {radio}: playback failed: {e}"),
+            StreamState::Active => format!("radio {radio}: {what} active"),
+            StreamState::Failed(e) => format!("radio {radio}: {what} failed: {e}"),
             StreamState::Starting | StreamState::Stopped => return,
         };
-        self.note(now, Kind::Stream, Some(radio), None, text);
+        if self.stream_logged.get(&(radio, what)) != Some(state) {
+            self.stream_logged.insert((radio, what), state.clone());
+            self.note(now, Kind::Stream, Some(radio), None, text);
+        }
     }
 
     /// PTT watchdog. Everything here must stay quick: it runs several times per second.
@@ -2196,6 +2192,24 @@ mod tests {
             reconnects: 0,
             last_error: None,
         }
+    }
+
+    #[test]
+    fn a_stream_that_fails_again_and_again_is_logged_once() {
+        let app = app_with(|_| {});
+        let mut core = lock(&app.core);
+        let now = Instant::now();
+        let before = core.history.len();
+        for _ in 0..5 {
+            for state in [StreamState::Starting, StreamState::Failed("no samples".into())] {
+                core.update_playback(now, 1, &state);
+                core.update_streams(now, vec![(1, stream(state))]);
+            }
+        }
+        core.update_playback(now, 1, &StreamState::Active);
+        let texts: Vec<&str> = core.history.iter().skip(before).map(|e| e.text.as_str()).collect();
+        let expected = ["playback failed: no samples", "capture failed: no samples", "playback active"];
+        assert_eq!(texts, expected.map(|t| format!("radio 1: {t}")));
     }
 
     #[tokio::test]
