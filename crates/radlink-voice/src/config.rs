@@ -1,6 +1,6 @@
 //! `voice.toml`
 
-use radlink_config::NetworkConfig;
+use radlink_config::{check_url, NetworkConfig};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -34,29 +34,17 @@ fn default_limit() -> u64 {
     60
 }
 
-/// `secure://`, or without encryption for a test server given by a local IP address.
-fn check_url(name: &str, url: &str, secure: &str, plain: &str) -> Result<(), String> {
-    if url.strip_prefix(secure).is_some_and(|rest| !rest.is_empty()) {
-        return Ok(());
-    }
-    let host = url.strip_prefix(plain).map(|r| r.split([':', '/']).next().unwrap_or(""));
-    if host.and_then(|h| h.parse::<std::net::Ipv4Addr>().ok()).is_some_and(|a| a.is_loopback() || a.is_private()) {
-        return Ok(());
-    }
-    Err(format!("{name} must start with {secure}"))
-}
-
 pub fn parse(text: &str) -> Result<VoiceConfig, String> {
     let c: VoiceConfig = toml::from_str(text).map_err(|e| e.to_string())?;
     if !(10..=300).contains(&c.floor_limit_secs) {
         return Err("floor_limit_secs must be 10..=300".into());
     }
-    check_url("public_url", &c.public_url, "https://", "http://")?;
+    check_url(&c.public_url, "https://", "http://").map_err(|e| format!("public_url {e}"))?;
     // Without TLS, so only for the same machine or a private network.
     if !c.livekit.api_url.starts_with("http://") {
         return Err("livekit.api_url must start with http://".into());
     }
-    check_url("livekit.public_url", &c.livekit.public_url, "wss://", "ws://")?;
+    check_url(&c.livekit.public_url, "wss://", "ws://").map_err(|e| format!("livekit.public_url {e}"))?;
     Ok(c)
 }
 

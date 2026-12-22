@@ -245,6 +245,52 @@ pub enum AlertFormat {
     Text,
 }
 
+/// Radios as members of voice groups, together with phones and PoC radios.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceConfig {
+    /// Address of the voice server (`radlink-voice`).
+    pub server: String,
+    #[serde(default)]
+    pub radios: Vec<VoiceRadio>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceRadio {
+    pub radio: u8,
+    /// Also transmits what the group says. Without it the group only hears this radio.
+    #[serde(default)]
+    pub transmit: bool,
+    /// Sound above this level counts as a received signal.
+    #[serde(default = "default_open")]
+    pub open_dbfs: i32,
+    /// The signal counts for so long after the last sound, because speech has pauses.
+    #[serde(default = "default_hang")]
+    pub hang_ms: u32,
+}
+
+fn default_open() -> i32 {
+    -45
+}
+
+fn default_hang() -> u32 {
+    600
+}
+
+/// `secure` (such as `https://`), or `plain` for a server without encryption that is given by a
+/// local IP address.
+pub fn check_url(url: &str, secure: &str, plain: &str) -> Result<(), String> {
+    if url.strip_prefix(secure).is_some_and(|rest| !rest.is_empty()) {
+        return Ok(());
+    }
+    let host = url.strip_prefix(plain).map(|r| r.split([':', '/']).next().unwrap_or(""));
+    if host.and_then(|h| h.parse::<std::net::Ipv4Addr>().ok()).is_some_and(|a| a.is_loopback() || a.is_private()) {
+        return Ok(());
+    }
+    Err(format!("must start with {secure}"))
+}
+
 /// The central overview of several gateways (`radlink-gateway --central`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -291,6 +337,8 @@ pub struct GatewayConfig {
     pub archive: Option<ArchiveConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<AlertsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceConfig>,
     #[serde(default)]
     pub radios: Vec<RadioConfig>,
     #[serde(default)]
@@ -388,6 +436,30 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         }
     }
 
+    if let Some(voice) = &cfg.voice {
+        if let Err(e) = check_url(&voice.server, "https://", "http://") {
+            bad("voice.server".into(), e);
+        }
+        if voice.radios.is_empty() {
+            bad("voice.radios".into(), "at least one radio is required".into());
+        }
+        for (i, r) in voice.radios.iter().enumerate() {
+            let p = format!("voice.radios[{i}]");
+            if !ids.contains(&r.radio) {
+                bad(format!("{p}.radio"), format!("radio {} does not exist", r.radio));
+            }
+            if voice.radios[..i].iter().any(|o| o.radio == r.radio) {
+                bad(format!("{p}.radio"), format!("radio {} is listed twice", r.radio));
+            }
+            if !(-90..=0).contains(&r.open_dbfs) {
+                bad(format!("{p}.open_dbfs"), "must be -90..=0".into());
+            }
+            if !(200..=3_000).contains(&r.hang_ms) {
+                bad(format!("{p}.hang_ms"), "must be 200..=3000".into());
+            }
+        }
+    }
+
     match &cfg.interlock {
         InterlockConfig::Exclusive => {}
         InterlockConfig::Simultaneous { rf_evidence } => {
@@ -462,6 +534,48 @@ mod tests {
 
     fn has(v: &[Issue], path: &str) -> bool {
         v.iter().any(|i| i.path.starts_with(path))
+    }
+
+    const VOICE: &str = "[voice]\nserver = \"https://voice.example.org\"\n[[voice.radios]]\nradio = 1\n";
+
+    #[test]
+    fn a_radio_in_a_voice_group_only_listens_unless_told_otherwise() {
+        let c = parse(&format!("{SAMPLE}\n{VOICE}")).unwrap();
+        let v = c.voice.unwrap();
+        assert_eq!(v.radios, [VoiceRadio { radio: 1, transmit: false, open_dbfs: -45, hang_ms: 600 }]);
+        assert!(cfg().voice.is_none());
+    }
+
+    #[test]
+    fn wrong_voice_settings_are_refused() {
+        let base = || parse(&format!("{SAMPLE}\n{VOICE}")).unwrap();
+        let path = |change: &dyn Fn(&mut VoiceConfig)| {
+            let mut c = base();
+            change(c.voice.as_mut().unwrap());
+            validate(&c).into_iter().map(|i| i.path).collect::<Vec<_>>()
+        };
+        assert_eq!(path(&|_| {}), [""; 0]);
+        assert_eq!(path(&|v| v.radios.clear()), ["voice.radios"]);
+        assert_eq!(path(&|v| v.radios[0].radio = 9), ["voice.radios[0].radio"]);
+        assert_eq!(path(&|v| v.radios.push(v.radios[0].clone())), ["voice.radios[1].radio"]);
+        for dbfs in [-91, 1] {
+            assert_eq!(path(&|v| v.radios[0].open_dbfs = dbfs), ["voice.radios[0].open_dbfs"]);
+        }
+        for ms in [199, 3_001] {
+            assert_eq!(path(&|v| v.radios[0].hang_ms = ms), ["voice.radios[0].hang_ms"]);
+        }
+        for url in [
+            "http://voice.example.org",
+            "http://8.8.8.8",
+            "voice.example.org",
+            "https://",
+            "http://10.0.0.1.example.org",
+        ] {
+            assert_eq!(path(&|v| v.server = url.into()), ["voice.server"], "{url}");
+        }
+        for url in ["http://127.0.0.1:8300", "http://192.168.1.5", "https://voice.example.org/"] {
+            assert_eq!(path(&|v| v.server = url.into()), [""; 0], "{url}");
+        }
     }
 
     #[test]

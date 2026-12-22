@@ -41,6 +41,17 @@ impl Watch {
     }
 }
 
+/// For requests that carry a secret: they are never sent on to another address.
+pub fn agent() -> ureq::Agent {
+    #[allow(deprecated)] // see archive::tls
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = TlsConfig::builder()
+        .root_certs(RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(provider)
+        .build();
+    ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(TIMEOUT)).max_redirects(0).build().into()
+}
+
 #[derive(Clone)]
 pub struct Target {
     url: String,
@@ -66,14 +77,6 @@ impl Target {
 
     /// Blocks for up to [`TIMEOUT`].
     pub fn send(&self, message: &str) -> Result<(), String> {
-        #[allow(deprecated)] // see archive::tls
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(provider)
-            .build();
-        let agent: ureq::Agent =
-            ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(TIMEOUT)).max_redirects(0).build().into();
         let (kind, body) = match self.format {
             // Chat services differ in the name of the field and ignore the others.
             AlertFormat::Json => {
@@ -81,7 +84,7 @@ impl Target {
             }
             AlertFormat::Text => ("text/plain; charset=utf-8", message.to_string()),
         };
-        match agent.post(&self.url).header("content-type", kind).send(body) {
+        match agent().post(&self.url).header("content-type", kind).send(body) {
             Ok(r) if r.status().is_success() => Ok(()),
             Ok(r) => Err(format!("the address answered {}", r.status().as_u16())),
             Err(ureq::Error::StatusCode(c)) => Err(format!("the address answered {c}")),

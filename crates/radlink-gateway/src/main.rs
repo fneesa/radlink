@@ -9,6 +9,7 @@
 //! `--data-dir <dir>` keeps configuration, tokens and audit log together; `--init` creates them.
 //! Windows: `--install-service [--start]` and `--uninstall-service`, both as administrator.
 //! `--central` runs the overview of several gateways instead (see [`central`]).
+//! `--join-voice <radio> <code>` makes a radio a member of a voice group (see [`voice`]).
 //! Tools: `--verify-audit <file>` checks an audit log, `--hash-token` hashes a token from stdin.
 
 use std::collections::{HashMap, VecDeque};
@@ -1328,6 +1329,13 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
     }
     if args.iter().any(|a| a == "--apply-proposal") {
         proposal::apply(&paths(args).0)?;
+        return Ok(true);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--join-voice") {
+        let (Some(radio), Some(code)) = (args.get(i + 1), args.get(i + 2)) else {
+            return Err("--join-voice needs the number of the radio and the code from the voice server".into());
+        };
+        println!("{}", voice::join(&paths(args).0, radio, code)?);
         return Ok(true);
     }
     if args.iter().any(|a| a == "--test-alert") {
