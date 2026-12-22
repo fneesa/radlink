@@ -20,7 +20,6 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::audit_sink::{read_after, Sealed};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SCHEMA_VERSION: i32 = 1;
 const POLL: Duration = Duration::from_secs(5);
 const SEEN_EVERY: Duration = Duration::from_secs(60);
@@ -142,7 +141,7 @@ impl Archive {
         db.execute(
             "INSERT INTO radlink.gateways (gateway, version) VALUES ($1, $2)
              ON CONFLICT (gateway) DO UPDATE SET version = excluded.version, last_seen = now()",
-            &[&self.gateway, &VERSION],
+            &[&self.gateway, &crate::VERSION],
         )
         .await?;
         db.execute(

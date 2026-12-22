@@ -188,6 +188,7 @@ Audio capture and the PTT watchdog run apart from HTTP requests, so a slow reque
 | `radlink-config` · `radlink-profile` | Gateway configuration · radio profile |
 | `radlink-audio` | Devices, capture and playback streams, level analysis |
 | `radlink-gateway` | Server, access control, dashboard, audit log |
+| `radlink-updater` | Signs releases and installs them on Windows |
 
 </details>
 
@@ -217,6 +218,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
 | Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
 | Central audit archive (PostgreSQL) | 🧪 Tested in CI with PostgreSQL 17 · optional |
+| Automatic updates on Windows | 🧪 Signed releases, with a way back if one fails · tested in CI |
 | Linux service package | 🧪 Built · not installed on a real machine yet |
 | Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
@@ -228,7 +230,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [ ] Physical PTT adapter for the SCOM FC10 PRO
 - [ ] Audio playback to a radio
 - [ ] Profile export from Programming, first real radio protocol
-- [x] Windows installer and service
+- [x] Windows installer and service, with automatic updates
 - [x] Central audit archive in PostgreSQL for one or more gateways
 - [ ] Several gateways under one central API
 

@@ -124,8 +124,24 @@ Invoke-WebRequest http://127.0.0.1:8100/readyz -SkipHttpErrorCheck   # PowerShel
 ```
 
 - The service `RadlinkGateway` runs as `NT SERVICE\RadlinkGateway`, not as SYSTEM. It can write only to `audit` and `logs`. After a crash Windows restarts it twice, then leaves it stopped.
-- **Update:** run the newer installer. It stops the service, which releases PTT, and keeps configuration, tokens and logs. If the task to start the gateway is cleared, start it yourself afterwards.
+- **Update:** happens by itself, see [Automatic updates](#automatic-updates). To update by hand, run the newer installer. It stops the service, which releases PTT, and keeps configuration, tokens and logs. If the task to start the gateway is cleared, start it yourself afterwards.
 - **Back up:** stop the service, copy `C:\ProgramData\RADLINK` to a private place, start it again. **Restore:** copy it back and run `radlink-gateway.exe --install-service --start`, which also sets the permissions again.
 - **Uninstall** keeps `C:\ProgramData\RADLINK`.
+
+### Automatic updates
+
+The installer creates the scheduled task `RADLINK Update`. It looks for a new release two minutes after start-up and then every hour; without a network it catches up as soon as there is one.
+
+- Every change on `main` that passes all CI checks, except pure documentation, becomes a release. Computers that are online have it within about an hour.
+- An update is installed only if its description is signed with the RADLINK key and the installer matches it byte for byte. Older versions are never installed.
+- It waits while a radio is transmitting or RADLINK Programming is open. Transmission is only seen at the default address `127.0.0.1:8100`; elsewhere the service still releases PTT when it stops.
+- The gateway is away for a few seconds during an update. A service you stopped yourself stays stopped.
+- If the new version does not start or does not keep running for 15 seconds, the previous programs come back and that version is tried again a day later.
+- What happened: `C:\Program Files\RADLINK\update\update.log`.
+- To turn it off, clear the option in the installer, or run `Disable-ScheduledTask 'RADLINK Update'`. The next installer run by hand sets the task again.
+
+**For the owner.** `packaging/windows/new-update-key.sh <backup file>` makes the signing key once, stores the private half as a secret that only workflows on `main` can read, and switches releases on. Commit the public half. Keep the backup offline: if the key is lost, every user must reinstall by hand.
+
+Whoever can merge to `main` can change software that runs with full rights on every computer with RADLINK. Protect the GitHub account with two-factor authentication and `main` with required checks. `gh variable set AUTO_RELEASE --body off` stops shipping at once. A bad release is fixed by merging a repair; installed copies do not go back to an older number.
 
 Not verified: soundcard access from the service account. Windows may block it; check *Settings > Privacy > Microphone > Let desktop apps access your microphone* first.

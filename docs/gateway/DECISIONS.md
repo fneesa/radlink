@@ -25,6 +25,7 @@ The master prompt targets Linux/Debian. G-03 extends that to Windows. Consequenc
 2. **PTT**: the method differs per OS (GPIO/serial RTS/DTR/HID). The `PttLine` interface is the same, the implementation is per OS. The PTT method is unverified for the FC10 PRO.
 3. **Service**: Linux uses systemd; Windows uses a Windows Service. Both must release PTT when stopping. *(Done 2026-12-22.)*
 4. **PostgreSQL**: *(Decided 2026-12-22.)* Local first on both systems: configuration is a file and the audit log a local file. PostgreSQL is an optional central archive, never needed to operate a radio, so Windows needs no database.
+   **Updates on Windows** *(2026-12-22, owner)*: installed copies update themselves from every release, and every change on `main` is a release. An own Ed25519 key signs the update description, because the installer has no code-signing certificate and runs as SYSTEM. Linux is updated by hand.
 5. **UI**: the gateway uses a web dashboard (same on both OSes). GPUI stays only for the Windows Programming desktop app.
 6. **GPUI Linux build limitation**: `xattr 0.2.3` fails on the Linux development machine. Linux for the Programming desktop app is unproven; the Programming web interface is the Linux path that already works.
 

@@ -159,7 +159,7 @@ impl AuditSink for JsonlFileSink {
             let body = json!({
                 "seq": r.id, "ts": r.ts, "radio": r.radio, "kind": r.kind, "operator": r.operator,
                 "correlation_id": r.correlation, "event": r.event, "gateway": self.meta.gateway,
-                "boot": self.meta.boot, "version": env!("CARGO_PKG_VERSION"), "prev": prev,
+                "boot": self.meta.boot, "version": crate::VERSION, "prev": prev,
             });
             let (line, hash) = seal(&body.to_string());
             buf.push_str(&line);

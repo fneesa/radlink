@@ -5,7 +5,13 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
+    # Every other change on main becomes a release that installed copies fetch by themselves.
+    paths-ignore: ["docs/**", "**.md"]
+
+env:
+  # Must always grow, or installed copies stop updating: keep this workflow's file name, and raise
+  # the first two numbers together with Cargo.toml.
+  RADLINK_VERSION: 0.1.${{ github.run_number }}
 
 # Read-only by default; only the release job gets more.
 permissions:
@@ -95,16 +101,26 @@ jobs:
         env:
           # No separate Visual C++ runtime needed on the target machine.
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --locked --release -p radlink-desktop -p radlink-web -p radlink-gateway
+        run: cargo build --locked --release -p radlink-desktop -p radlink-web -p radlink-gateway -p radlink-updater
       - name: Build installer
         shell: pwsh
         run: |
-          $v = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" packaging\windows\radlink.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          function Build { & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp @args packaging\windows\radlink.iss; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          Build "/DAppVersion=$env:RADLINK_VERSION"
+          # Only for the test of automatic updates: a newer version, and one with a gateway that fails.
+          $broken = "$pwd\target\broken"
+          New-Item -ItemType Directory $broken | Out-Null
+          Copy-Item target\release\radlink-*.exe $broken
+          Copy-Item "$env:SystemRoot\System32\where.exe" $broken\radlink-gateway.exe
+          Build /DAppVersion=0.1.9999998 "/O$pwd\target\next"
+          Build /DAppVersion=0.1.9999999 "/DBin=$broken" "/O$broken\setup"
       - name: Test installer
         shell: pwsh
-        run: packaging\windows\test-installer.ps1 -Setup (Resolve-Path dist\radlink-setup-x64.exe)
+        run: >-
+          packaging\windows\test-installer.ps1
+          -Setup (Resolve-Path dist\radlink-setup-x64.exe)
+          -Next (Resolve-Path target\next\radlink-setup-x64.exe)
+          -Broken (Resolve-Path target\broken\setup\radlink-setup-x64.exe)
       - name: Collect results
         shell: bash
         run: |
@@ -116,11 +132,14 @@ jobs:
           name: radlink-windows
           path: dist/*
 
-  # Runs only for v* tags, and only after every gate above has passed.
+  # Every change on main, once all gates above have passed. Installed copies update from here, so
+  # `gh variable set AUTO_RELEASE --body off` is the switch to stop shipping.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_RELEASE == 'on'
     needs: [lint, dependencies, linux-test, build]
     runs-on: ubuntu-latest
+    # Holds the signing key and is open to main only.
+    environment: release
     permissions:
       contents: write
       id-token: write
@@ -147,6 +166,13 @@ jobs:
           for c in desktop web gateway; do
             cp "$(find crates/radlink-$c -name '*.cdx.json' | head -1)" "dist/radlink-$c.cdx.json"
           done
+      - run: cargo build --locked --release -p radlink-updater
+      - name: Sign the update information
+        env:
+          RADLINK_UPDATE_KEY: ${{ secrets.RADLINK_UPDATE_KEY }}
+        run: |
+          target/release/radlink-updater --manifest dist/radlink-setup-x64.exe "$RADLINK_VERSION" > dist/update.txt
+          target/release/radlink-updater --check-manifest dist/update.txt
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: |
@@ -154,5 +180,11 @@ jobs:
             dist/*.tar.gz
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.RADLINK_VERSION }}
+          target_commitish: ${{ github.sha }}
+          # By version, in case an older run finishes later.
+          make_latest: legacy
+          body: |
+            Automatic release of ${{ github.sha }}. Simulation only: this version does not key a radio.
+            Installed copies on Windows update by themselves. For a first installation, download `radlink-setup-x64.exe`.
           files: dist/*
-          prerelease: true

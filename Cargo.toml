@@ -16,6 +16,7 @@ members = [
     "crates/radlink-profile",
     "crates/radlink-gateway",
     "crates/radlink-audio",
+    "crates/radlink-updater",
 ]
 
 [workspace.package]

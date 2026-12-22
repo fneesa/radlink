@@ -520,11 +520,20 @@ impl Core {
             checks.into_iter().map(|(k, c)| (k.into(), json!({ "ok": c.ok, "detail": c.detail }))).collect();
         let mode = self.mode(cfg);
         let backend = if mode == "SIMULATION" { "simulated" } else { "hardware" };
-        let body = json!({ "ready": ready, "mode": mode, "backend": backend, "hardware_ready": hardware_ready,
+        // The updater waits for this.
+        let transmitting =
+            cfg.radios.iter().any(|r| matches!(self.fleet.state(RadioId(r.id)), Some(PttState::Tx { .. })));
+        let body = json!({ "ready": ready, "transmitting": transmitting, "mode": mode, "backend": backend, "hardware_ready": hardware_ready,
             "shutting_down": self.shutting_down, "subsystems": subsystems });
         (ready, body)
     }
 }
+
+/// Releases are numbered by the build; a local build has the version from Cargo.toml.
+const VERSION: &str = match option_env!("RADLINK_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Clone)]
 struct AppState {
@@ -686,7 +695,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         core.history.iter().rev().filter(|e| e.kind == Kind::Audio).take(20).map(|e| e.text.as_str()).collect();
     Ok(Json(json!({
         "gateway_id": app.config.gateway_id,
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": VERSION,
         "uptime_secs": now.saturating_duration_since(core.started).as_secs(),
         "backend": health["backend"],
         "health": health,
@@ -742,7 +751,7 @@ async fn audit_export(State(app): State<AppState>, headers: HeaderMap) -> ApiRes
             })
         })
         .collect();
-    Ok(Json(json!({ "gateway_id": app.config.gateway_id, "version": env!("CARGO_PKG_VERSION"),
+    Ok(Json(json!({ "gateway_id": app.config.gateway_id, "version": VERSION,
         "mode": core.mode(&app.config), "records": records })))
 }
 
@@ -1663,6 +1672,9 @@ mod tests {
         assert_eq!(call(&app, "GET", "/healthz", None, None, None).await.0, StatusCode::OK);
         let (s, v) = call(&app, "GET", "/readyz", None, None, None).await;
         assert_eq!((s, v["ready"].clone()), (StatusCode::OK, json!(true)));
+        assert_eq!(v["transmitting"], false);
+        call(&app, "POST", "/api/tx/request", Some(OPER), Some("budi"), Some(json!({ "radio": 1 }))).await;
+        assert_eq!(call(&app, "GET", "/readyz", None, None, None).await.1["transmitting"], true);
     }
 
     #[tokio::test]
