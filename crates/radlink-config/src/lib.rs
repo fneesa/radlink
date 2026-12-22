@@ -278,8 +278,14 @@ pub enum AlertFormat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoiceConfig {
-    /// Address of the voice server (`radlink-voice`).
-    pub server: String,
+    /// Address of the voice server (`radlink-voice`). Without it an administrator can join one on
+    /// the dashboard, and this section only has settings for the radios.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The only server that can be joined on the dashboard. A radio that transmits for its group
+    /// needs one of the two: a stolen token for the dashboard must not let strangers transmit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_server: Option<String>,
     #[serde(default)]
     pub radios: Vec<VoiceRadio>,
 }
@@ -299,6 +305,13 @@ pub struct VoiceRadio {
     pub hang_ms: u32,
 }
 
+impl VoiceRadio {
+    /// With the default settings.
+    pub fn new(radio: u8) -> Self {
+        Self { radio, transmit: false, open_dbfs: default_open(), hang_ms: default_hang() }
+    }
+}
+
 fn default_open() -> i32 {
     -45
 }
@@ -310,6 +323,10 @@ fn default_hang() -> u32 {
 /// `secure` (such as `https://`), or `plain` for a server without encryption that is given by a
 /// local IP address.
 pub fn check_url(url: &str, secure: &str, plain: &str) -> Result<(), String> {
+    // People decide by the address they see, and `https://a.example@b.example` leads to b.example.
+    if url.contains(|c: char| c.is_whitespace() || c.is_control() || "@\\?#".contains(c)) {
+        return Err("must not contain spaces or any of @ \\ ? #".into());
+    }
     if url.strip_prefix(secure).is_some_and(|rest| !rest.is_empty()) {
         return Ok(());
     }
@@ -480,14 +497,24 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
     }
 
     if let Some(voice) = &cfg.voice {
-        if let Err(e) = check_url(&voice.server, "https://", "http://") {
+        if let Some(Err(e)) = voice.server.as_ref().map(|s| check_url(s, "https://", "http://")) {
             bad("voice.server".into(), e);
         }
-        // Otherwise nothing that a radio receives would ever reach the group.
-        if !cfg.audio.capture {
+        // Otherwise nothing that a radio receives would ever reach the group. Without a server here
+        // the dashboard says so when somebody wants to join.
+        if voice.server.is_some() && !cfg.audio.capture {
             bad("audio.capture".into(), "must be true for [voice]".into());
         }
-        if voice.radios.is_empty() {
+        let allowed = voice.allowed_server.as_ref();
+        if let Some(Err(e)) = allowed.map(|s| check_url(s, "https://", "http://")) {
+            bad("voice.allowed_server".into(), e);
+        } else if voice.server.is_some() && allowed.is_some() {
+            bad("voice.allowed_server".into(), "has no effect together with voice.server; remove one of them".into());
+        } else if voice.server.is_none() && allowed.is_none() && voice.radios.iter().any(|r| r.transmit) {
+            let text = "a radio with transmit = true needs the address of the voice server that may use it";
+            bad("voice.allowed_server".into(), text.into());
+        }
+        if voice.server.is_some() && voice.radios.is_empty() {
             bad("voice.radios".into(), "at least one radio is required".into());
         }
         for (i, r) in voice.radios.iter().enumerate() {
@@ -629,6 +656,42 @@ mod tests {
     }
 
     #[test]
+    fn settings_for_voice_need_no_server_because_the_dashboard_can_join_one() {
+        let mut c = parse(&with_voice().replace("server = \"https://voice.example.org\"\n", "")).unwrap();
+        let v = c.voice.as_mut().unwrap();
+        assert_eq!((&v.server, &v.radios), (&None, &vec![VoiceRadio::new(1)]));
+        assert_eq!(VoiceRadio::new(1), VoiceRadio { radio: 1, transmit: false, open_dbfs: -45, hang_ms: 600 });
+        v.radios[0].transmit = true;
+        v.allowed_server = Some("https://voice.example.org".into());
+        assert_eq!(parse(&toml::to_string(&c).unwrap()).unwrap(), c, "the archive stores it as text");
+    }
+
+    /// Otherwise a stolen token for the dashboard could let strangers use the transmitter.
+    #[test]
+    fn whoever_lets_a_radio_transmit_for_a_group_has_to_name_the_server() {
+        let mut c = parse(&with_voice()).unwrap();
+        let mut path = |server: Option<&str>, allowed: Option<&str>| {
+            let v = c.voice.as_mut().unwrap();
+            v.radios[0].transmit = true;
+            (v.server, v.allowed_server) = (server.map(Into::into), allowed.map(Into::into));
+            validate(&c).into_iter().map(|i| i.path).collect::<Vec<_>>()
+        };
+        let good = Some("https://voice.example.org");
+        assert_eq!(path(good, None), [""; 0]);
+        assert_eq!(path(None, good), [""; 0]);
+        assert_eq!(path(None, None), ["voice.allowed_server"]);
+        assert_eq!(path(None, Some("http://voice.example.org")), ["voice.allowed_server"]);
+        assert_eq!(path(good, good), ["voice.allowed_server"], "one of them would have no effect");
+    }
+
+    /// It can be written before the sound is set up.
+    #[test]
+    fn the_allowed_server_can_be_set_alone() {
+        let text = format!("{SAMPLE}\n[voice]\nallowed_server = \"https://voice.example.org\"\n");
+        assert_eq!(parse(&text).map(|c| c.audio.capture).map_err(|e| format!("{e:?}")), Ok(false));
+    }
+
+    #[test]
     fn wrong_voice_settings_are_refused() {
         let base = || parse(&with_voice()).unwrap();
         let path = |change: &dyn Fn(&mut VoiceConfig)| {
@@ -652,11 +715,18 @@ mod tests {
             "voice.example.org",
             "https://",
             "http://10.0.0.1.example.org",
+            // These lead to example.net, although they do not look like it.
+            "https://voice.example.org@example.net",
+            "http://10.0.0.1:x@example.net/",
+            "https://voice.example.org\\@example.net",
+            "https://example.net/ https://voice.example.org",
+            "https://example.net?https://voice.example.org",
+            "https://example.net#voice.example.org",
         ] {
-            assert_eq!(path(&|v| v.server = url.into()), ["voice.server"], "{url}");
+            assert_eq!(path(&|v| v.server = Some(url.into())), ["voice.server"], "{url}");
         }
         for url in ["http://127.0.0.1:8300", "http://192.168.1.5", "https://voice.example.org/"] {
-            assert_eq!(path(&|v| v.server = url.into()), [""; 0], "{url}");
+            assert_eq!(path(&|v| v.server = Some(url.into())), [""; 0], "{url}");
         }
     }
 

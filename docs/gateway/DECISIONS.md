@@ -15,6 +15,7 @@ Status: the software is in place, but no hardware has been tested. Updated: 2026
 | G-07 | A third product line, **Voice**: an own app for Android PoC handhelds and phones, with a self-hosted LiveKit for the sound (2026-12-22). This replaces "no WebRTC" below for this line only; still no SIP and no PBX. | Owner |
 | G-08 | Conventional radios on a gateway become members of a voice group, without a PoC handheld (2026-12-22). Built: [VOICE](VOICE.md). | Owner |
 | G-09 | The PTT goes through a USB serial adapter (RTS or DTR) (2026-12-23). Built, not tested with hardware: [PTT](PTT.md). | Owner |
+| G-10 | An administrator makes all radios of a gateway members with one code on the dashboard (2026-12-23). Whether a radio transmits for the group is still decided only in `gateway.toml`. Built: [VOICE](VOICE.md). | Owner |
 
 ## Decisions from the Gateway master prompt (baseline)
 

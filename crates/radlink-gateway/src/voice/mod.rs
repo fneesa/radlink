@@ -6,6 +6,7 @@
 //!
 //! Trouble here never makes the gateway "not ready": the radios work without the voice server.
 
+mod joined;
 mod member;
 mod sound;
 
@@ -24,10 +25,13 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
 
 use crate::{lock, Core};
+pub use joined::Store;
 use member::{FromServer, In, Member, Out};
 use sound::{Frames, Gate, Outlet};
 
 const TICK: Duration = Duration::from_millis(20);
+/// The state of a radio that nobody has made a member.
+const OFF: &str = "off";
 /// The server sends a ping every 5 seconds.
 const SILENT: Duration = Duration::from_secs(15);
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -40,6 +44,7 @@ const REFUSED: Duration = Duration::from_secs(60);
 /// Sound can arrive after the message that the person has finished. Later, the media server sends
 /// only silence, for about a second.
 const LATE: Duration = Duration::from_millis(100);
+const NO_CAPTURE: &str = "the group could not hear the radios, because this gateway does not record sound; run radlink-gateway --setup-audio on its computer, or set capture = true in [audio]";
 const NO_SOUND: &str = "the output of its sound card is not running";
 
 type Block = (Vec<f32>, u32);
@@ -62,8 +67,12 @@ struct View {
 }
 
 impl Line {
+    /// Null if nobody has made the radio a member.
     pub fn json(&self) -> Value {
         let v = lock(&self.view);
+        if v.state == OFF {
+            return Value::Null;
+        }
         json!({ "state": v.state, "group": v.group, "speaker": v.speaker, "problem": v.problem, "transmit": self.transmit })
     }
 
@@ -72,7 +81,9 @@ impl Line {
         let to = self.sound.clone();
         // Dropped if the task cannot keep up: late speech is worse than a gap.
         Box::new(move |samples, rate| {
-            let _ = to.try_send((samples.to_vec(), rate));
+            if let Ok(place) = to.try_reserve() {
+                place.send((samples.to_vec(), rate));
+            }
         })
     }
 
@@ -88,18 +99,64 @@ impl Line {
     }
 }
 
-/// Starts one task per radio in `[voice]`. `file` is the configuration file. Needs a Tokio runtime.
-pub fn start(cfg: &GatewayConfig, file: &Path, core: &Arc<Mutex<Core>>) -> HashMap<u8, Line> {
+/// The voice server that the configuration file names.
+fn named(cfg: &GatewayConfig) -> Option<&str> {
+    cfg.voice.as_ref().and_then(|v| v.server.as_deref())
+}
+
+/// The only server that can be joined on the dashboard, if the owner of the computer has set one.
+pub fn allowed(cfg: &GatewayConfig) -> Option<String> {
+    let only = cfg.voice.as_ref().and_then(|v| v.allowed_server.as_deref());
+    only.map(|s| s.trim_end_matches('/').to_string())
+}
+
+/// Why an administrator cannot join or leave a voice server on the dashboard.
+pub fn not_here(cfg: &GatewayConfig) -> Option<&'static str> {
+    named(cfg).map(|_| "the voice server is set in gateway.toml, so it can only be changed there")
+}
+
+/// Why joining would be of no use.
+pub fn no_use(cfg: &GatewayConfig) -> Option<&'static str> {
+    (!cfg.audio.capture).then_some(NO_CAPTURE)
+}
+
+/// For the public status.
+pub fn status(cfg: &GatewayConfig, joined: &Store) -> Value {
+    if let Some(server) = named(cfg) {
+        return json!({ "from_file": true, "server": server, "allowed": null, "gateway": null, "problem": null });
+    }
+    let mut v = joined.json();
+    if let Some(p) = no_use(cfg) {
+        v["problem"] = p.into();
+    }
+    v
+}
+
+/// Starts one task per radio that is, or can become, a member. `file` is the configuration file.
+/// Needs a Tokio runtime.
+pub fn start(cfg: &GatewayConfig, file: &Path, joined: &Store, core: &Arc<Mutex<Core>>) -> HashMap<u8, Line> {
     let mut lines = HashMap::new();
-    let Some(voice) = &cfg.voice else { return lines };
-    for radio in &voice.radios {
+    let listed = cfg.voice.as_ref().map_or(&[][..], |v| &v.radios);
+    let radios: Vec<VoiceRadio> = if named(cfg).is_some() {
+        listed.to_vec()
+    } else if cfg.audio.capture {
+        let settings = |id| listed.iter().find(|r| r.radio == id).cloned().unwrap_or_else(|| VoiceRadio::new(id));
+        cfg.radios.iter().map(|r| settings(r.id)).collect()
+    } else {
+        vec![]
+    };
+    for radio in &radios {
         let outlet = match cfg.radios.iter().find(|r| r.id == radio.radio).map(|r| &r.ptt) {
             Some(PttMethod::Serial { lead_ms, .. }) if radio.transmit => Some(Outlet::new(*lead_ms)),
             _ => None,
         };
         let (sound, blocks) = mpsc::channel(64);
         let (simulated, sim) = watch::channel(false);
-        let view = Arc::new(Mutex::new(View { state: "offline", ..View::default() }));
+        let access = match named(cfg) {
+            Some(server) => Access::File { server: server.into(), token: token_file(file, radio.radio) },
+            None => Access::Joined(joined.watch()),
+        };
+        let view = Arc::new(Mutex::new(View { state: OFF, ..View::default() }));
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let link = Link {
             radio: radio.clone(),
@@ -121,10 +178,65 @@ pub fn start(cfg: &GatewayConfig, file: &Path, core: &Arc<Mutex<Core>>) -> HashM
             problem: None,
             view: view.clone(),
         };
-        tokio::spawn(link.run(voice.server.clone(), token_file(file, radio.radio)));
+        tokio::spawn(link.run(access));
         lines.insert(radio.radio, Line { transmit: radio.transmit, sound, simulated, outlet, view });
     }
     lines
+}
+
+/// Where a radio gets its voice server and its token from.
+enum Access {
+    /// `gateway.toml`, and `--join-voice`.
+    File { server: String, token: PathBuf },
+    /// The dashboard.
+    Joined(watch::Receiver<joined::Current>),
+}
+
+impl Access {
+    /// Otherwise the state to show, and what the owner has to do.
+    fn get(&mut self, radio: u8) -> Result<(String, String), (&'static str, Option<String>)> {
+        const NOT_JOINED: &str = "not joined";
+        match self {
+            // Read again each time: joining needs no restart of the gateway.
+            Self::File { server, token } => match std::fs::read_to_string(&token) {
+                Ok(t) => Ok((server.clone(), t.trim().to_string())),
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    let how = format!("not joined yet; run radlink-gateway --join-voice {radio} <code>");
+                    Err((NOT_JOINED, Some(how)))
+                }
+                Err(e) => Err((NOT_JOINED, Some(format!("cannot read {}: {e}", token.display())))),
+            },
+            Self::Joined(now) => {
+                let Some(j) = now.borrow_and_update().clone() else { return Err((OFF, None)) };
+                let token = j.radios.get(&radio).ok_or_else(|| {
+                    let how = format!(
+                        "this radio came later; join again with a new code for the gateway {} from {}",
+                        j.gateway, j.server
+                    );
+                    (NOT_JOINED, Some(how))
+                })?;
+                Ok((j.server.clone(), token.clone()))
+            }
+        }
+    }
+
+    /// Completes when an administrator has joined or left on the dashboard since the last `get`.
+    async fn changed(&mut self) {
+        if let Self::Joined(now) = self {
+            if now.changed().await.is_ok() {
+                return;
+            }
+        }
+        std::future::pending().await
+    }
+
+    /// Waits for so long, or until something changes.
+    async fn wait(&mut self, time: Duration) {
+        tokio::select! {
+            () = tokio::time::sleep(time) => {}
+            () = self.changed() => {}
+        }
+    }
 }
 
 struct Link {
@@ -174,33 +286,37 @@ impl Link {
         *v = new;
     }
 
-    async fn run(mut self, server: String, file: PathBuf) {
-        let url = format!("{}/v1/connect?v=1", server.trim_end_matches('/').replacen("http", "ws", 1));
+    async fn run(mut self, mut access: Access) {
         let mut wait = RETRY_MIN;
         let mut refused: Option<(String, Instant)> = None;
         loop {
-            // Read again each time: joining needs no restart of the gateway.
-            let token = match std::fs::read_to_string(&file) {
-                Ok(t) => t.trim().to_string(),
-                Err(e) => {
-                    self.problem = Some(match e.kind() {
-                        ErrorKind::NotFound => {
-                            format!("not joined yet; run radlink-gateway --join-voice {} <code>", self.radio.radio)
-                        }
-                        _ => format!("cannot read {}: {e}", file.display()),
-                    });
-                    self.show(Some("not joined"));
-                    tokio::time::sleep(LOOK).await;
+            let (server, token) = match access.get(self.radio.radio) {
+                Ok(a) => a,
+                Err((state, problem)) => {
+                    self.problem = problem;
+                    self.show(Some(state));
+                    access.wait(LOOK).await;
                     continue;
                 }
             };
             if refused.as_ref().is_some_and(|(t, at)| *t == token && at.elapsed() < REFUSED) {
-                tokio::time::sleep(LOOK).await;
+                access.wait(LOOK).await;
                 continue;
             }
+            let url = format!("{}/v1/connect?v=1", server.trim_end_matches('/').replacen("http", "ws", 1));
             let start = Instant::now();
-            let why = match radlink_media::connect(&url, &token).await {
-                Ok(mut socket) => self.session(&mut socket).await,
+            let connected = tokio::select! {
+                c = radlink_media::connect(&url, &token) => c,
+                () = access.changed() => continue,
+            };
+            let why = match connected {
+                Ok(mut socket) => match self.session(&mut socket, &mut access).await {
+                    Some(why) => why,
+                    None => {
+                        wait = RETRY_MIN;
+                        continue;
+                    }
+                },
                 Err((Some(401), _)) => {
                     refused = Some((token, start));
                     "the voice server does not know this radio (any more); join again with a new code".into()
@@ -211,12 +327,13 @@ impl Link {
             self.problem = Some(why);
             self.show(None);
             wait = if start.elapsed() > RETRY_MAX { RETRY_MIN } else { (wait * 2).min(RETRY_MAX) };
-            tokio::time::sleep(wait).await;
+            access.wait(wait).await;
         }
     }
 
-    /// From a new connection to its end. Returns why it ended.
-    async fn session(&mut self, socket: &mut Socket) -> String {
+    /// From a new connection to its end. Returns why it ended; None if the radio has another server
+    /// now, or none.
+    async fn session(&mut self, socket: &mut Socket, access: &mut Access) -> Option<String> {
         // From before; nobody wants to hear that now.
         while self.blocks.try_recv().is_ok() {}
         self.problem = None;
@@ -225,7 +342,7 @@ impl Link {
         let mut out = self.member.handle(In::Connected, heard);
         let why = loop {
             if let Err(e) = self.perform(out, Some(&mut *socket)).await {
-                break e;
+                break Some(e);
             }
             self.show(None);
             out = tokio::select! {
@@ -236,11 +353,12 @@ impl Link {
                             Ok(m) => self.member.handle(In::Server(m), heard),
                             Err(_) => vec![],
                         },
-                        Some(Ok(Message::Close(_))) | None => break "the voice server ended the connection".into(),
+                        Some(Ok(Message::Close(_))) | None => break Some("the voice server ended the connection".into()),
                         Some(Ok(_)) => vec![],
-                        Some(Err(e)) => break format!("the connection to the voice server broke: {e}"),
+                        Some(Err(e)) => break Some(format!("the connection to the voice server broke: {e}")),
                     }
                 }
+                () = access.changed() => break None,
                 e = next_event(&mut self.room) => self.event(e),
                 Some((samples, rate)) = self.blocks.recv() => {
                     if !*self.simulated.borrow() {
@@ -252,7 +370,7 @@ impl Link {
                 }
                 _ = tick.tick() => {
                     if heard.elapsed() > SILENT {
-                        break "the voice server is silent".into();
+                        break Some("the voice server is silent".into());
                     }
                     if *self.simulated.borrow() {
                         let f = self.tone();
@@ -444,24 +562,31 @@ fn protect(config: &Path, file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Exchanges a join code for the token of a radio. Blocks.
+/// Uses a join code. Blocks. The error is meant for the owner.
+fn post(server: &str, path: &str, body: &Value, wrong_kind: &str) -> Result<Value, String> {
+    let url = format!("{}{path}", server.trim_end_matches('/'));
+    let sent = crate::alert::agent().post(url).header("content-type", "application/json").send(body.to_string());
+    let mut r = sent.map_err(|e| match e {
+        ureq::Error::StatusCode(403) => "the code is wrong or no longer valid".into(),
+        ureq::Error::StatusCode(404 | 405) => {
+            "there is no RADLINK voice server at this address, or it is too old for this gateway".into()
+        }
+        ureq::Error::StatusCode(409) => wrong_kind.to_string(),
+        ureq::Error::StatusCode(429) => "too many wrong codes; wait 15 minutes".into(),
+        e => format!("the voice server cannot be used: {e}"),
+    })?;
+    let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// Exchanges a join code for the token of a radio, for a server in `gateway.toml`. Blocks.
 pub fn join(config: &Path, radio: &str, code: &str) -> Result<String, String> {
     let text = std::fs::read_to_string(config).map_err(|e| format!("cannot read {}: {e}", config.display()))?;
     let c = radlink_config::parse(&text).map_err(|e| format!("{e:?}"))?;
-    let voice = c.voice.ok_or("the configuration has no [voice]")?;
-    let radio = voice.radios.iter().map(|r| r.radio).find(|r| r.to_string() == radio);
+    let server = named(&c).ok_or("the configuration names no server in [voice]; join on the dashboard instead")?;
+    let radio = c.voice.iter().flat_map(|v| &v.radios).map(|r| r.radio).find(|r| r.to_string() == radio);
     let radio = radio.ok_or("this radio is not listed in [[voice.radios]]")?;
-
-    let url = format!("{}/v1/join", voice.server.trim_end_matches('/'));
-    let body = json!({ "code": code.trim() }).to_string();
-    let mut r = match crate::alert::agent().post(url).header("content-type", "application/json").send(body) {
-        Ok(r) => r,
-        Err(ureq::Error::StatusCode(403)) => return Err("the code is wrong or no longer valid".into()),
-        Err(ureq::Error::StatusCode(429)) => return Err("too many wrong codes; wait 15 minutes".into()),
-        Err(e) => return Err(format!("the voice server cannot be used: {e}")),
-    };
-    let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_str(&text).unwrap_or_default();
+    let v = post(server, "/v1/join", &json!({ "code": code.trim() }), "this code is for a whole gateway")?;
     let token = v["token"].as_str().ok_or("this is not a RADLINK voice server")?;
     let file = token_file(config, radio);
     // The code is used up now, so the owner has to know what to do next.
@@ -477,10 +602,11 @@ pub fn join(config: &Path, radio: &str, code: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::joined::Joined;
     use super::*;
-    use crate::tests::{app_with, call, OPER};
+    use crate::tests::{app_with, call, ADMIN as BOSS, OPER};
     use crate::AppState;
-    use radlink_config::SerialLine;
+    use radlink_config::{SerialLine, VoiceConfig};
     use radlink_ptt::{mock::MockPtt, Backend, PttError, PttLine};
     use radlink_service::auth::hash_token;
     use radlink_service::testing::{tmp, write_file, TempDir};
@@ -559,6 +685,24 @@ mod tests {
         async fn code(&self, device: &str) -> String {
             let c = self.admin("POST", &format!("/api/devices/{device}/code"), json!({})).await;
             c["code"].as_str().unwrap_or_else(|| panic!("{c}")).to_string()
+        }
+
+        async fn group(&self, name: &str) -> String {
+            let g = self.admin("POST", "/api/groups", json!({ "name": name })).await;
+            g["id"].as_str().unwrap_or_else(|| panic!("{g}")).to_string()
+        }
+
+        /// A code for all radios of a gateway.
+        async fn site(&self, name: &str, group: &str) -> String {
+            let c = self.admin("POST", "/api/gateways/code", json!({ "name": name, "group": group })).await;
+            c["code"].as_str().unwrap_or_else(|| panic!("{c}")).to_string()
+        }
+
+        /// The devices that are connected now.
+        async fn online(&self) -> Vec<String> {
+            let state = self.admin("GET", "/api/state", json!({})).await;
+            let on = state["devices"].as_array().unwrap().iter().filter(|d| d["online"] == true);
+            on.map(|d| d["name"].as_str().unwrap().to_string()).collect()
         }
 
         fn config(&self) -> PathBuf {
@@ -715,7 +859,7 @@ mod tests {
             });
             app.core = Arc::new(Mutex::new(core.unwrap()));
         }
-        app.voice = Arc::new(start(&cfg, &config, &app.core));
+        app.voice = Arc::new(start(&cfg, &config, &app.joined, &app.core));
         let core = app.core.clone();
         tokio::spawn(async move {
             loop {
@@ -823,7 +967,9 @@ mod tests {
             let mut c = radlink_config::parse(&text.replace("capture = false", "capture = true")).unwrap();
             c.radios[0].ptt = ptt;
             c.voice.as_mut().unwrap().radios[0].transmit = transmit;
-            start(&c, &d.0.join("gateway.toml"), &core)[&1].player().is_some()
+            start(&c, &d.0.join("gateway.toml"), &Store::open(&d.0.join("voice.json"), None), &core)[&1]
+                .player()
+                .is_some()
         };
         assert!(lines(serial(), true));
         assert!(!lines(serial(), false));
@@ -926,7 +1072,7 @@ mod tests {
         let mut app = app_with(|_| {});
         let file = token_file(&config, 1);
         std::fs::create_dir(&file).unwrap();
-        app.voice = Arc::new(start(&cfg, &config, &app.core));
+        app.voice = Arc::new(start(&cfg, &config, &app.joined, &app.core));
         let problem = |text: &'static str| move |v: &Value| v["problem"].as_str().is_some_and(|p| p.contains(text));
         until(&app, 1, problem("cannot read")).await;
         std::fs::remove_dir(&file).unwrap();
@@ -1066,5 +1212,314 @@ mod tests {
         let mut phone = Phone::join(&s, "Post 4", &group).await;
         phone.speak(Duration::from_secs(1)).await;
         assert!(transmits(&app));
+    }
+
+    /// A gateway with two radios and no server in its configuration. It keeps what it joins in `d`.
+    fn unjoined(d: &TempDir, change: impl FnOnce(&mut GatewayConfig), line: Option<Timed>) -> AppState {
+        let mut app = app_with(|c| {
+            c.audio.capture = true;
+            change(c);
+        });
+        if let Some(line) = line {
+            let core = Core::with_lines(&app.config, |r| {
+                Ok(if r.id == 1 { Box::new(line.clone()) as Box<dyn PttLine> } else { Box::new(MockPtt::default()) })
+            });
+            app.core = Arc::new(Mutex::new(core.unwrap()));
+        }
+        app.joined = Arc::new(Store::open(&d.0.join("voice.json"), allowed(&app.config)));
+        app.voice = Arc::new(start(&app.config, &d.0.join("gateway.toml"), &app.joined, &app.core));
+        app
+    }
+
+    async fn enter(app: &AppState, server: &str, code: &str) -> (u16, String) {
+        let body = json!({ "server": server, "code": code });
+        let (s, v) = call(app, "POST", "/api/voice/join", Some(BOSS), Some("dewi"), Some(body)).await;
+        (s.as_u16(), v["error"].as_str().unwrap_or_default().to_string())
+    }
+
+    async fn leave(app: &AppState) -> u16 {
+        call(app, "POST", "/api/voice/leave", Some(BOSS), Some("dewi"), Some(json!({}))).await.0.as_u16()
+    }
+
+    async fn status(app: &AppState) -> Value {
+        call(app, "GET", "/api/status", Some(OPER), None, None).await.1
+    }
+
+    /// Waits until these devices, and no others, are connected to the server.
+    async fn online(s: &Server, names: &[&str]) {
+        let start = Instant::now();
+        loop {
+            let now = s.online().await;
+            if now == names {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "online: {now:?}, expected {names:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_code_on_the_dashboard_makes_every_radio_a_member() {
+        let s = Server::start("site", "http://127.0.0.1:9").await;
+        let d = tmp("voice-site-gateway");
+        let app = unjoined(&d, |_| {}, None);
+        let v = status(&app).await;
+        assert!(v["radios"][0]["voice"].is_null() && v["voice"]["server"].is_null(), "{v}");
+        let code = s.site("Site 1", &s.group("Ops").await).await;
+
+        for (token, expected) in [(None, 401), (Some(OPER), 403)] {
+            for path in ["/api/voice/join", "/api/voice/leave"] {
+                let body = json!({ "server": s.url, "code": code });
+                assert_eq!(call(&app, "POST", path, token, Some("a"), Some(body)).await.0, expected, "{path}");
+            }
+        }
+        assert_eq!(enter(&app, &format!(" {}/ ", s.url), &code).await, (200, String::new()));
+        online(&s, &["Site 1 Radio VHF", "Site 1 Radio UHF"]).await;
+        until(&app, 5, |v| v["group"] == "Ops").await;
+        let v = status(&app).await;
+        assert_eq!((&v["voice"]["server"], &v["voice"]["gateway"]), (&json!(s.url), &json!("Site 1")));
+        for r in v["radios"].as_array().unwrap() {
+            assert_eq!(r["voice"]["transmit"], false, "only the configuration file can allow that");
+        }
+        let (_, log) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
+        let entry = log.as_array().unwrap().iter().find(|e| e["event"].as_str().unwrap().contains(&s.url));
+        assert_eq!(entry.unwrap_or_else(|| panic!("{log}"))["operator"], "dewi");
+
+        let text = std::fs::read_to_string(d.0.join("voice.json")).unwrap();
+        let stored: Joined = serde_json::from_str(&text).unwrap();
+        assert!(!log.to_string().contains(&stored.radios[&1]) && !v.to_string().contains(&stored.radios[&1]));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(d.0.join("voice.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(leave(&app).await, 200);
+        online(&s, &[]).await;
+        let v = status(&app).await;
+        assert!(v["radios"][0]["voice"].is_null() && v["voice"]["server"].is_null(), "{v}");
+        std::fs::write(d.0.join("voice.json"), text).unwrap();
+        let _again = unjoined(&d, |_| {}, None);
+        online(&s, &["Site 1 Radio VHF", "Site 1 Radio UHF"]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn joining_another_server_leaves_the_first() {
+        let (a, b) =
+            (Server::start("first", "http://127.0.0.1:9").await, Server::start("second", "http://127.0.0.1:9").await);
+        let d = tmp("voice-move");
+        let app = unjoined(&d, |c| c.radios.truncate(1), None);
+        let code = a.site("Site 1", &a.group("Ops").await).await;
+        assert_eq!(enter(&app, &a.url, &code).await.0, 200);
+        online(&a, &["Site 1 Radio VHF"]).await;
+        let code = b.site("North", &b.group("Other").await).await;
+        assert_eq!(enter(&app, &b.url, &code).await.0, 200);
+        online(&b, &["North Radio VHF"]).await;
+        online(&a, &[]).await;
+        until(&app, 5, |v| v["group"] == "Other").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_attempt_changes_nothing_and_is_recorded() {
+        let s = Server::start("refuse", "http://127.0.0.1:9").await;
+        let d = tmp("voice-refuse");
+        let app = unjoined(&d, |c| c.radios.truncate(1), None);
+        let group = s.group("Ops").await;
+        assert_eq!(enter(&app, &s.url, &s.site("Site 1", &group).await).await.0, 200);
+        let file = d.0.join("voice.json");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let for_phone = s.code(&s.device("Post 3", &[&group]).await).await;
+        let good = s.site("Site 1", &group).await;
+        for (server, code, reason) in [
+            (s.url.as_str(), "WRONGONE", "wrong"),
+            (&s.url, &for_phone, "phone"),
+            ("http://voice.example.org", &good, "https://"),
+            ("https://", &good, "https://"),
+            ("http://127.0.0.1:9", &good, "cannot be used"),
+        ] {
+            let (status, why) = enter(&app, server, code).await;
+            assert!(status == 409 && why.contains(reason), "{server}: {status} {why}");
+        }
+        // A directory in the way of the temporary file: found out before the code is used.
+        std::fs::create_dir(d.0.join("voice.json.new")).unwrap();
+        let (status, why) = enter(&app, &s.url, &good).await;
+        assert!(status == 409 && why.contains("voice.json"), "{why}");
+        std::fs::remove_dir(d.0.join("voice.json.new")).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        online(&s, &["Site 1 Radio VHF"]).await;
+        let (_, log) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
+        assert!(log.to_string().contains("could not join the voice server http://voice.example.org"), "{log}");
+        assert_eq!(enter(&app, &s.url, &good).await, (200, String::new()), "the code still works");
+    }
+
+    /// A server that gives the same answer to everything.
+    async fn answers(status: u16, body: Value) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let status = axum::http::StatusCode::from_u16(status).unwrap();
+        let app = axum::Router::new().fallback(move || async move { (status, body.to_string()) });
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_or_foreign_server_is_recognised() {
+        let d = tmp("voice-foreign");
+        let app = unjoined(&d, |c| c.radios.truncate(1), None);
+        let radio = |token: Value| json!({ "gateway": "Site 1", "radios": [{ "radio": 1, "token": token }] });
+        for (status, answer, reason) in [
+            (404, json!({}), "too old"),
+            (429, json!({}), "15 minutes"),
+            (200, json!("hello"), "not a RADLINK voice server"),
+            (200, json!({ "gateway": "Site 1" }), "not a RADLINK voice server"),
+            (200, radio(json!(null)), "not a RADLINK voice server"),
+            (200, json!({ "gateway": "Site 1", "radios": [] }), "not a RADLINK voice server"),
+        ] {
+            let url = answers(status, answer.clone()).await;
+            let (code, why) = enter(&app, &url, "ABCD2345").await;
+            assert!(code == 409 && why.contains(reason), "{answer}: {code} {why}");
+        }
+        assert!(!d.0.join("voice.json").exists());
+
+        // The name goes into the audit log and onto the dashboard.
+        let mut long = radio(json!("t"));
+        long["gateway"] = json!(format!("a\nb{}", "x".repeat(9_000)));
+        let url = answers(200, long).await;
+        assert_eq!(enter(&app, &url, "ABCD2345").await.0, 200);
+        let name = status(&app).await["voice"]["gateway"].as_str().unwrap().to_string();
+        assert!(name.starts_with("abx") && name.len() == 40, "{name}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_damaged_file_is_shown_and_replaced_by_joining_again() {
+        let s = Server::start("damaged", "http://127.0.0.1:9").await;
+        let d = tmp("voice-damaged");
+        std::fs::write(d.0.join("voice.json"), "{\"server\":").unwrap();
+        let app = unjoined(&d, |_| {}, None);
+        let v = status(&app).await;
+        assert!(v["voice"]["problem"].as_str().is_some_and(|p| p.contains("join again")), "{v}");
+        let code = s.site("Site 1", &s.group("Ops").await).await;
+        assert_eq!(enter(&app, &s.url, &code).await.0, 200);
+        assert!(status(&app).await["voice"]["problem"].is_null());
+        online(&s, &["Site 1 Radio VHF", "Site 1 Radio UHF"]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_radio_that_came_later_is_shown_until_the_gateway_joins_again() {
+        let s = Server::start("later", "http://127.0.0.1:9").await;
+        let d = tmp("voice-later");
+        let group = s.group("Ops").await;
+        let first = unjoined(&d, |c| c.radios.truncate(1), None);
+        assert_eq!(enter(&first, &s.url, &s.site("Site 1", &group).await).await.0, 200);
+        let app = unjoined(&d, |_| {}, None);
+        until(&app, 5, |v| v["group"] == "Ops").await;
+        let v = status(&app).await["radios"][1]["voice"].clone();
+        assert_eq!(v["state"], "not joined");
+        assert!(v["problem"].as_str().unwrap().contains("Site 1"), "{v}");
+        drop(first);
+        assert_eq!(enter(&app, &s.url, &s.site("Site 1", &group).await).await.0, 200);
+        online(&s, &["Site 1 Radio VHF", "Site 1 Radio UHF"]).await;
+    }
+
+    #[tokio::test]
+    async fn the_dashboard_cannot_join_if_the_file_names_a_server_or_no_sound_is_captured() {
+        let d = tmp("voice-cannot");
+        let named = |c: &mut GatewayConfig| {
+            let server = Some("https://v.example.org".into());
+            c.voice = Some(VoiceConfig { server, allowed_server: None, radios: vec![VoiceRadio::new(1)] });
+        };
+        let app = unjoined(&d, named, None);
+        assert!(app.voice.contains_key(&1) && !app.voice.contains_key(&2), "as before");
+        let (status_code, why) = enter(&app, "https://other.example.org", "ABCD2345").await;
+        assert!(status_code == 409 && why.contains("gateway.toml"), "{why}");
+        assert_eq!(leave(&app).await, 409);
+        assert_eq!(status(&app).await["voice"]["from_file"], true);
+
+        let app = unjoined(&d, |c| c.audio.capture = false, None);
+        let (status_code, why) = enter(&app, "https://other.example.org", "ABCD2345").await;
+        assert!(status_code == 409 && why.contains("--setup-audio"), "{why}");
+        assert!(status(&app).await["voice"]["problem"].as_str().unwrap().contains("--setup-audio"));
+        assert!(app.voice.is_empty() && !d.0.join("voice.json").exists());
+    }
+
+    /// Otherwise a stolen token for the dashboard could let strangers use the transmitter.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_the_allowed_server_can_be_joined() {
+        let good = Server::start("allowed", "http://127.0.0.1:9").await;
+        let strange = Server::start("strange", "http://127.0.0.1:9").await;
+        let d = tmp("voice-allowed");
+        let first = unjoined(&d, |c| c.radios.truncate(1), None);
+        let group = strange.group("Ops").await;
+        assert_eq!(enter(&first, &strange.url, &strange.site("Site 1", &group).await).await.0, 200);
+        online(&strange, &["Site 1 Radio VHF"]).await;
+
+        // Since then the owner has allowed only the other one, and started the gateway again.
+        let only = |c: &mut GatewayConfig| {
+            c.radios.truncate(1);
+            let allowed_server = Some(format!("{}/", good.url));
+            c.voice = Some(VoiceConfig { server: None, allowed_server, radios: vec![VoiceRadio::new(1)] });
+        };
+        let app = unjoined(&d, only, None);
+        let v = status(&app).await;
+        assert!(v["voice"]["server"].is_null() && v["radios"][0]["voice"].is_null(), "{v}");
+        assert!(v["voice"]["problem"].as_str().is_some_and(|p| p.contains(&strange.url)), "{v}");
+        assert_eq!(v["voice"]["allowed"], good.url);
+        let code = strange.site("Site 1", &group).await;
+        let (status_code, why) = enter(&app, &strange.url, &code).await;
+        assert!(status_code == 409 && why.contains("gateway.toml"), "{why}");
+        let code = good.site("Site 1", &good.group("Ops").await).await;
+        assert_eq!(enter(&app, &good.url, &code).await, (200, String::new()));
+        online(&good, &["Site 1 Radio VHF"]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_ends_a_transmission_for_the_group_at_once() {
+        let Some(livekit) = livekit() else { return };
+        let s = Server::start("leave", &livekit).await;
+        let d = tmp("voice-leave");
+        let line = Timed::default();
+        let transmits_group = |c: &mut GatewayConfig| {
+            c.radios.truncate(1);
+            c.radios[0].ptt = serial();
+            let radios = vec![VoiceRadio { transmit: true, ..VoiceRadio::new(1) }];
+            c.voice = Some(VoiceConfig { server: None, allowed_server: Some(s.url.clone()), radios });
+        };
+        let app = unjoined(&d, transmits_group, Some(line.clone()));
+        let core = app.core.clone();
+        tokio::spawn(async move {
+            loop {
+                lock(&core).tick(Instant::now());
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+        let group = s.group("Ops").await;
+        assert_eq!(enter(&app, &s.url, &s.site("Site 1", &group).await).await.0, 200);
+        until(&app, 10, |v| v["state"] == "connected").await;
+        let mut phone = Phone::join(&s, "Post 3", &group).await;
+        sim_rx_real(&app, &mut phone).await;
+
+        let card = Card::on(&app);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        phone.speak(Duration::from_millis(600)).await;
+        assert!(transmits(&app));
+        let t = Instant::now();
+        assert_eq!(leave(&app).await, 200);
+        while transmits(&app) {
+            assert!(t.elapsed() < Duration::from_millis(500), "the radio still transmits");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        phone.go_on(Duration::from_millis(400)).await;
+        assert_eq!(line.all().len(), 1, "and it does not start again");
+        let end = line.all()[0].1 + Duration::from_millis(60);
+        assert!(lock(&card.loud).iter().all(|t| *t < end), "the sound ends with the PTT");
+    }
+
+    /// The group hears a radio that has joined through the dashboard. The mode is not SIMULATION, so
+    /// this goes past `/api/sim/rx`.
+    async fn sim_rx_real(app: &AppState, phone: &mut Phone) {
+        app.voice[&1].simulate(true);
+        phone.told(holder(Some("Site 1 Radio VHF"))).await;
+        app.voice[&1].simulate(false);
+        phone.told(holder(None)).await;
     }
 }

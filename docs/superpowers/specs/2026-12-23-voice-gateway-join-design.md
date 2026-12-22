@@ -41,6 +41,7 @@ Against the risk of A: only an administrator may join; every attempt, also a fai
 - The result is **not** written to `gateway.toml`: the Linux service cannot write there, and shall not. Server and tokens go to `voice.json` beside the audit log, mode 0600.
 - `[voice] server` in `gateway.toml` stays as it was, with `--join-voice`. If it is there, the dashboard cannot join or leave.
 - `[voice]` without `server` holds only settings for radios. **`transmit = true` can still only be set there**, so nobody can make a radio transmit for a group from the dashboard.
+- A radio with `transmit = true` needs `[voice] allowed_server` too, the only server that the dashboard can join then. Otherwise a stolen token could move the gateway to a strange server whose people would use the transmitter. (Found in review on 2026-12-23.)
 - Each radio connects within a second of joining. Leaving, or joining another server, ends the old connections and releases the PTT.
 - Without `[audio] capture = true` the group would hear nothing; joining is refused and says how to set up the sound. `--setup-audio` switches it on when it saves the cards.
 - A damaged `voice.json` does not keep the gateway from starting: it says so and offers to join again.
