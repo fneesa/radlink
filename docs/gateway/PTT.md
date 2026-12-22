@@ -67,6 +67,7 @@ The gateway can switch the PTT of a radio through a USB serial adapter. Together
 
 - **Linux switches both lines on for a moment whenever a serial port is opened.** The gateway switches them off at once and keeps the port open, so this can happen when the gateway starts and when the adapter is plugged in.
 - **Other programs can do the same.** ModemManager, which desktop systems have, tries out serial ports: remove it from a gateway computer (`sudo apt purge modemmanager`).
+- After a start the gateway waits about four seconds until the sound cards are stable. Somebody who begins to speak in that time is transmitted only when they press the button again.
 - In a Proxmox container the adapter has no lasting name. Use a virtual machine and pass the USB device through; an adapter with a sound card appears as two devices.
 - Buttons, squelch and channel of the radio are not controlled.
 

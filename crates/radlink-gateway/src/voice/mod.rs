@@ -773,7 +773,7 @@ mod tests {
         fn all(&self) -> Vec<(Instant, Instant)> {
             let all = lock(&self.0);
             assert!(!all[0].0, "released first");
-            all[1..].chunks_exact(2).map(|c| (c[0].1, c[1].1)).collect()
+            all[1..].as_chunks::<2>().0.iter().map(|[on, off]| (on.1, off.1)).collect()
         }
     }
 
