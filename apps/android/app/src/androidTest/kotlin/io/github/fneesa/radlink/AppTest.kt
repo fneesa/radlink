@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
 import io.livekit.android.ConnectOptions
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
@@ -114,6 +116,23 @@ class AppTest {
             val text = it.body.string()
             check(it.isSuccessful) { "$method $path: ${it.code} $text" }
             return text
+        }
+    }
+
+    /**
+     * An emulator reports that it has started before it has a network, and needs some seconds for
+     * it again after a test has switched it off.
+     */
+    private fun waitForServer() {
+        val end = SystemClock.uptimeMillis() + 60_000
+        while (true) {
+            try {
+                api("GET", "/healthz")
+                return
+            } catch (e: IOException) {
+                check(SystemClock.uptimeMillis() < end) { "the emulator has no network: $e" }
+                Thread.sleep(200)
+            }
         }
     }
 
@@ -213,6 +232,7 @@ class AppTest {
 
     @Before
     fun setUp() {
+        waitForServer()
         val state = JSONObject(api("GET", "/api/state"))
         for (kind in listOf("devices", "groups")) {
             val list = state.getJSONArray(kind)
@@ -417,10 +437,15 @@ class AppTest {
 
     @Test
     fun the_connection_moves_from_wifi_to_mobile_data_and_back() {
-        // The test before may have switched it on only just now.
+        // The test before may have switched them on only just now. Android keeps mobile data ready
+        // next to Wi-Fi. Without it this would test the emulator and not the app.
         val networks = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         @Suppress("DEPRECATION")
         waitFor("Wi-Fi", 40) { networks.activeNetworkInfo?.type == ConnectivityManager.TYPE_WIFI }
+        @Suppress("DEPRECATION")
+        waitFor("mobile data on the emulator", 60) {
+            networks.allNetworks.any { networks.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true }
+        }
         ready("Post 3")
         for (wifi in listOf("disable", "enable")) {
             val t = SystemClock.uptimeMillis()
