@@ -417,7 +417,12 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             self.url = format!("http://{}", listener.local_addr().unwrap());
             let runtime = tokio::runtime::Runtime::new().unwrap();
-            let app = server::App::new(c, keys).unwrap();
+            // A server that has just been stopped still holds its files for a moment.
+            let app = (0..50).find_map(|_| {
+                let app = server::App::new(c.clone(), keys.clone());
+                app.inspect_err(|_| std::thread::sleep(Duration::from_millis(100))).ok()
+            });
+            let app = app.expect("the voice server does not start");
             runtime.spawn(async {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 server::run(app, listener, std::future::pending()).await.unwrap();
