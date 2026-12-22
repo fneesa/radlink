@@ -31,7 +31,12 @@ pub enum DetectConfidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetectError {
     InvalidSampleRate(u32),
-    InsufficientData { needed_ms: u32, got_ms: u32 },
+    InsufficientData {
+        needed_ms: u32,
+        got_ms: u32,
+    },
+    /// Not finite or far outside full scale, e.g. a device that reports the wrong format.
+    InvalidSamples,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +119,9 @@ fn prepare(samples: &[f32], fs: f64, cutoff: f64) -> Vec<f64> {
     out
 }
 
+/// Full scale is 1.0; some headroom for float devices.
+const MAX_SAMPLE: f32 = 8.0;
+
 fn check(samples: &[f32], fs: u32, min_ms: u32) -> Result<(), DetectError> {
     if !(4_000..=192_000).contains(&fs) {
         return Err(DetectError::InvalidSampleRate(fs));
@@ -121,6 +129,10 @@ fn check(samples: &[f32], fs: u32, min_ms: u32) -> Result<(), DetectError> {
     let got_ms = (samples.len() as u64 * 1000 / fs as u64) as u32;
     if got_ms < min_ms {
         return Err(DetectError::InsufficientData { needed_ms: min_ms, got_ms });
+    }
+    // NaN fails every comparison, so it would otherwise pass the silence and confidence limits.
+    if !samples.iter().all(|s| s.abs() <= MAX_SAMPLE) {
+        return Err(DetectError::InvalidSamples);
     }
     Ok(())
 }
@@ -327,6 +339,28 @@ pub fn detect_dcs(samples: &[f32], sample_rate: u32) -> Result<Detection<DcsDete
     })
 }
 
+// ----------------------------------------------------------------- combined
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reading {
+    Ctcss(CtcssDetection),
+    Dcs(DcsDetection),
+    Nothing(NotFound),
+}
+
+/// Runs both detectors on the same audio; needs at least 700 ms. DCS wins a tie: its bit pattern
+/// has spectral lines in the CTCSS band, while a CTCSS tone never matches a DCS word.
+pub fn detect(samples: &[f32], sample_rate: u32) -> Result<Reading, DetectError> {
+    let dcs = detect_dcs(samples, sample_rate)?;
+    let ctcss = detect_ctcss(samples, sample_rate)?;
+    Ok(match (ctcss, dcs) {
+        (Detection::Found(c), Detection::Found(d)) if c.confidence > d.confidence => Reading::Ctcss(c),
+        (_, Detection::Found(d)) => Reading::Dcs(d),
+        (Detection::Found(c), Detection::NotFound(_)) => Reading::Ctcss(c),
+        (Detection::NotFound(n), Detection::NotFound(_)) => Reading::Nothing(n),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +533,37 @@ mod tests {
         let ctcss = ctcss_signal(885, 16_000, 2.0, 0.2, 0.0, 0.0);
         assert!(matches!(detect_dcs(&ctcss, 16_000).unwrap(), Detection::NotFound(_)));
         assert!(matches!(detect_dcs(&vec![0.1; 5000], 16_000), Err(DetectError::InsufficientData { .. })));
+    }
+
+    #[test]
+    fn combined_detection_finds_every_ctcss_tone() {
+        for &t in CTCSS_TABLE {
+            let s = ctcss_signal(t, 8_000, 2.0, 0.1, 0.02, 0.2);
+            let r = detect(&s, 8_000).unwrap();
+            assert!(matches!(&r, Reading::Ctcss(d) if d.tone == Tone::Ctcss { deci_hz: t }), "{t}: {r:?}");
+        }
+        assert_eq!(detect(&vec![0.0; 16_000], 8_000).unwrap(), Reading::Nothing(NotFound::NoSignal));
+        assert!(detect(&[0.0; 800], 8_000).is_err());
+    }
+
+    #[test]
+    fn combined_detection_finds_every_dcs_code_and_does_not_call_it_ctcss() {
+        for &code in DCS_TABLE {
+            let s = dcs_signal(code, false, 8_000, 1.0, 0.1, 0.02, 3.3);
+            let r = detect(&s, 8_000).unwrap();
+            assert!(
+                matches!(&r, Reading::Dcs(d) if d.candidates.contains(&Tone::Dcs { code, inverted: false })),
+                "{code:03}: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn samples_that_are_not_audio_are_an_error_and_never_a_tone() {
+        for bad in [f32::NAN, f32::INFINITY, 1e30] {
+            let mut s = ctcss_signal(885, 8_000, 2.0, 0.1, 0.0, 0.0);
+            s[9_000] = bad;
+            assert_eq!(detect(&s, 8_000), Err(DetectError::InvalidSamples), "{bad}");
+        }
     }
 }

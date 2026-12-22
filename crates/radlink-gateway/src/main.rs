@@ -26,13 +26,15 @@ use axum::{
 };
 use radlink_audio::devices::Direction;
 use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
-use radlink_audio::stream::{CpalBackend, StreamMetrics, StreamSession, StreamState};
+use radlink_audio::stream::{CpalBackend, RecentAudio, StreamMetrics, StreamSession, StreamState};
 use radlink_bridge::{Bridge, BridgeEvent, Mode, Rule};
 use radlink_config::{BridgeMode, CompatStatus, GatewayConfig, InterlockConfig, PttMethod, RadioConfig, RemoteAccess};
 use radlink_ptt::{
     mock::MockPtt, AuditEvent, Authorization, Backend, DenyReason, Fleet, InterlockPolicy, PttController, PttLine,
     PttState, RadioId, ReleaseReason,
 };
+use radlink_tone::autotone::{RadioToneSupport, SyncError, ToneStatus, ToneSync};
+use radlink_tone::detect::{detect, DetectConfidence, DetectError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -59,6 +61,8 @@ const AUDIT_TIMEOUT: Duration = Duration::from_millis(500);
 const AUTH_REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Open connections get this long to finish; PTT is already released before.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// Audio kept per radio for tone detection; the detectors use at most this much.
+const TONE_WINDOW: Duration = Duration::from_secs(2);
 /// Events kept in memory for the API.
 const HISTORY_MAX: usize = 1000;
 /// Events kept for storage while the audit log cannot be written.
@@ -78,6 +82,7 @@ enum Kind {
     Stream,
     Auth,
     Config,
+    Tone,
     System,
 }
 
@@ -96,13 +101,14 @@ impl Kind {
             Self::Stream => "stream",
             Self::Auth => "auth",
             Self::Config => "config",
+            Self::Tone => "tone",
             Self::System => "system",
         }
     }
 
     /// Normal operation is not an incident.
     fn is_incident(self) -> bool {
-        !matches!(self, Self::Tx | Self::Release | Self::Denied | Self::Auth | Self::Config)
+        !matches!(self, Self::Tx | Self::Release | Self::Denied | Self::Auth | Self::Config | Self::Tone)
     }
 
     fn of(e: &AuditEvent) -> Self {
@@ -149,6 +155,7 @@ struct Core {
     streams_at: Option<Instant>,
     /// Last stream state written to the audit, to log changes only.
     stream_logged: HashMap<u8, StreamState>,
+    tones: HashMap<u8, ToneSync>,
     last_scan: Option<Instant>,
     last_tick: Instant,
     shutting_down: bool,
@@ -232,6 +239,7 @@ impl Core {
             streams: HashMap::new(),
             streams_at: None,
             stream_logged: HashMap::new(),
+            tones: cfg.radios.iter().map(|r| (r.id, ToneSync::new(DetectConfidence::Medium))).collect(),
             last_scan: None,
             last_tick: now,
             shutting_down: false,
@@ -515,6 +523,9 @@ struct AppState {
     core: Arc<Mutex<Core>>,
     auth: Arc<Auth>,
     config: Arc<GatewayConfig>,
+    /// Newest received audio per radio and when it was taken. Its own lock, so that copying audio
+    /// never delays PTT.
+    heard: Arc<Mutex<HashMap<u8, (Instant, RecentAudio)>>>,
 }
 
 struct ApiError(StatusCode, String);
@@ -980,6 +991,136 @@ async fn sim_rx(State(app): State<AppState>, headers: HeaderMap, Json(req): Json
     Ok(Json(json!({ "events": text, "mode": "SIMULATION" })))
 }
 
+fn tone_status(s: ToneStatus) -> &'static str {
+    match s {
+        ToneStatus::Idle => "idle",
+        ToneStatus::Detected => "detected",
+        ToneStatus::Mapped => "mapped",
+        ToneStatus::Applied => "applied",
+        ToneStatus::Unsupported => "unsupported",
+        ToneStatus::LowConfidence => "low_confidence",
+        ToneStatus::Failed => "failed",
+    }
+}
+
+fn tone_json(r: &RadioConfig, s: &ToneSync) -> Value {
+    let text = |t: Option<radlink_tone::Tone>| t.map(|t| t.to_string());
+    let history: Vec<Value> =
+        s.history().iter().rev().take(20).map(|h| json!({ "status": tone_status(h.status), "note": h.note })).collect();
+    json!({
+        "radio": r.id, "name": r.name, "status": tone_status(s.status()), "detected": text(s.detected_tone()),
+        "mapped": text(s.mapped_tone()), "applied": text(s.applied_tone()), "support": r.tones, "history": history,
+    })
+}
+
+fn tone_radio(app: &AppState, id: u8) -> Result<(&RadioConfig, RadioToneSupport, bool), ApiError> {
+    let r = app.config.radios.iter().find(|r| r.id == id);
+    let r = r.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "unknown radio".into()))?;
+    let support = RadioToneSupport { ctcss: r.tones.ctcss, dcs: r.tones.dcs };
+    Ok((r, support, support.ctcss || support.dcs))
+}
+
+/// Audits the newest tone history entry and returns the radio's tone state.
+fn tone_done(core: &mut Core, r: &RadioConfig, operator: &str, id: &str) -> Json<Value> {
+    let sync = &core.tones[&r.id];
+    let body = tone_json(r, sync);
+    // A detection can add two entries (detected, then mapped); the status says how far it got.
+    let text = format!(
+        "tone {}: {}",
+        tone_status(sync.status()),
+        match (sync.status(), sync.detected_tone()) {
+            (ToneStatus::Mapped, Some(t)) => format!("{t} detected or selected, not applied"),
+            _ => sync.history().last().map(|h| h.note.clone()).unwrap_or_default(),
+        }
+    );
+    core.note(Instant::now(), Kind::Tone, Some(r.id), Some((operator, id)), text);
+    Json(body)
+}
+
+async fn tone_list(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
+    authorize(&app, &headers, Action::View)?;
+    let core = lock(&app.core);
+    Ok(Json(app.config.radios.iter().map(|r| tone_json(r, &core.tones[&r.id])).collect()))
+}
+
+/// Looks for CTCSS/DCS in the last seconds of received audio. It changes nothing on any radio.
+async fn tone_detect(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<RadioReq>) -> ApiResult {
+    let auth = tx_auth(&app, &headers, Action::Tone)?;
+    let (r, support, declared) = tone_radio(&app, req.radio)?;
+    let conflict = |m: &str| ApiError(StatusCode::CONFLICT, m.into());
+    if !app.config.audio.capture {
+        return Err(conflict("live audio is off: set [audio] capture = true"));
+    }
+    if lock(&app.core).fleet.is_tx(RadioId(r.id)) {
+        return Err(conflict("the radio is transmitting"));
+    }
+    let heard = lock(&app.heard).get(&r.id).filter(|(at, _)| at.elapsed() < STREAM_STALE).cloned();
+    let (_, audio) = heard.ok_or_else(|| conflict("no live audio from this radio"))?;
+    // Off the async threads: this is pure computation.
+    let result = tokio::task::spawn_blocking(move || detect(&audio.samples, audio.sample_rate))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut core = lock(&app.core);
+    let sync = core.tones.get_mut(&r.id).expect("one per radio");
+    match result {
+        Ok(reading) => sync.observe(&reading),
+        Err(DetectError::InsufficientData { needed_ms, got_ms }) => {
+            sync.observe_failure(&format!("only {got_ms} ms of audio so far, {needed_ms} ms are needed"))
+        }
+        Err(DetectError::InvalidSamples) => sync.observe_failure("the device delivers invalid samples"),
+        Err(DetectError::InvalidSampleRate(hz)) => sync.observe_failure(&format!("cannot use a rate of {hz} Hz")),
+    }
+    if declared && sync.status() == ToneStatus::Detected {
+        sync.map_to(support).expect("the status is Detected");
+    }
+    Ok(tone_done(&mut core, r, auth.operator(), request_id(&headers)))
+}
+
+#[derive(Deserialize)]
+struct ToneReq {
+    radio: u8,
+    tone: String,
+}
+
+fn parse_tone(text: &str) -> Result<radlink_tone::Tone, ApiError> {
+    radlink_tone::parse(text).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+/// The operator picks a tone by hand, for example to resolve an ambiguous DCS code.
+async fn tone_select(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<ToneReq>) -> ApiResult {
+    let auth = tx_auth(&app, &headers, Action::Tone)?;
+    let (r, support, declared) = tone_radio(&app, req.radio)?;
+    let tone = parse_tone(&req.tone)?;
+    if !declared {
+        let m = "this radio's tone support is not declared: set [radios.tones] in the configuration";
+        return Err(ApiError(StatusCode::CONFLICT, m.into()));
+    }
+    let mut core = lock(&app.core);
+    let sync = core.tones.get_mut(&r.id).expect("one per radio");
+    sync.manual_override(auth.operator(), tone, support).map_err(tone_error)?;
+    Ok(tone_done(&mut core, r, auth.operator(), request_id(&headers)))
+}
+
+/// The operator states that they set the mapped tone on the radio. The gateway cannot check it.
+async fn tone_confirm(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<ToneReq>) -> ApiResult {
+    let auth = tx_auth(&app, &headers, Action::Tone)?;
+    let (r, _, _) = tone_radio(&app, req.radio)?;
+    let tone = parse_tone(&req.tone)?;
+    let mut core = lock(&app.core);
+    let sync = core.tones.get_mut(&r.id).expect("one per radio");
+    sync.confirm_applied(auth.operator(), tone).map_err(tone_error)?;
+    Ok(tone_done(&mut core, r, auth.operator(), request_id(&headers)))
+}
+
+fn tone_error(e: SyncError) -> ApiError {
+    let m = match e {
+        SyncError::WrongState(s) => format!("no tone is mapped (status: {})", tone_status(s)),
+        SyncError::OperatorRequired => "an operator name is required".into(),
+        SyncError::ToneMismatch => "this is not the mapped tone".into(),
+    };
+    ApiError(StatusCode::CONFLICT, m)
+}
+
 async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
@@ -1041,6 +1182,10 @@ fn router(app: AppState) -> Router {
         .route("/api/tx/release", post(tx_release))
         .route("/api/tx/emergency-release", post(tx_emergency))
         .route("/api/tx/clear-fault", post(tx_clear_fault))
+        .route("/api/tone", get(tone_list))
+        .route("/api/tone/detect", post(tone_detect))
+        .route("/api/tone/select", post(tone_select))
+        .route("/api/tone/confirm", post(tone_confirm))
         .route("/api/sim/rx", post(sim_rx))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard_response))
@@ -1084,7 +1229,12 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
     let auth = build_auth(&cfg)?;
     let mut core = Core::from_config(&cfg)?;
     core.require_audio = true;
-    Ok(AppState { core: Arc::new(Mutex::new(core)), auth: Arc::new(auth), config: Arc::new(cfg) })
+    Ok(AppState {
+        core: Arc::new(Mutex::new(core)),
+        auth: Arc::new(auth),
+        config: Arc::new(cfg),
+        heard: Default::default(),
+    })
 }
 
 /// Bearer tokens would cross the network in clear text, so a non-local address needs a decision.
@@ -1103,18 +1253,33 @@ fn check_bind(addr: SocketAddr, cfg: &GatewayConfig) -> Result<(), String> {
 fn run_capture(app: AppState) {
     let mut sessions: HashMap<u8, StreamSession> = HashMap::new();
     loop {
-        let targets = {
+        let (targets, sending) = {
             let core = lock(&app.core);
             if core.shutting_down {
                 return;
             }
-            core.capture_targets(&app.config)
+            let targets = core.capture_targets(&app.config);
+            let sending: Vec<u8> = targets.iter().map(|(r, _)| *r).filter(|r| core.fleet.is_tx(RadioId(*r))).collect();
+            (targets, sending)
         };
         let mut all = Vec::new();
         for (radio, device) in targets {
-            let s = sessions.entry(radio).or_insert_with(|| StreamSession::capture(Box::new(CpalBackend)));
+            let s = sessions
+                .entry(radio)
+                .or_insert_with(|| StreamSession::capture(Box::new(CpalBackend)).keep_recent(TONE_WINDOW));
             s.set_device(device.as_deref());
             s.poll(Instant::now());
+            // What a radio picks up while it transmits is not a received signal.
+            if sending.contains(&radio) {
+                s.clear_recent();
+            }
+            let recent = s.recent().map(|r| (Instant::now(), r));
+            let mut heard = lock(&app.heard);
+            match recent {
+                Some(r) => heard.insert(radio, r),
+                None => heard.remove(&radio),
+            };
+            drop(heard);
             all.push((radio, s.metrics()));
         }
         lock(&app.core).update_streams(Instant::now(), all);
@@ -1312,6 +1477,7 @@ mod tests {
             core: Arc::new(Mutex::new(Core::from_config(&cfg).unwrap())),
             auth: Arc::new(Auth::new([(Role::Admin, ADMIN), (Role::Operator, OPER)])),
             config: Arc::new(cfg),
+            heard: Default::default(),
         }
     }
 
@@ -1972,5 +2138,81 @@ mod tests {
         let mut cfg = radlink_config::parse(include_str!("../../../configs/gateway.example.toml")).unwrap();
         cfg.bridge_mode = BridgeMode::ControlledBridge;
         assert!(Core::from_config(&cfg).is_err());
+    }
+
+    fn tone_app(support: radlink_config::ToneSupport) -> AppState {
+        app_with(|c| {
+            c.audio.capture = true;
+            c.radios[0].tones = support;
+        })
+    }
+
+    /// Two seconds of a sine, as if the capture thread had just delivered it.
+    fn hear(app: &AppState, hz: f32, at: Instant) {
+        let samples = (0..16_000).map(|i| 0.1 * (std::f32::consts::TAU * hz * i as f32 / 8_000.0).sin()).collect();
+        lock(&app.heard).insert(1, (at, RecentAudio { samples, sample_rate: 8_000 }));
+    }
+
+    async fn tone(app: &AppState, path: &str, body: Value) -> (StatusCode, Value) {
+        call(app, "POST", path, Some(OPER), Some("dewi"), Some(body)).await
+    }
+
+    const CTCSS_ONLY: radlink_config::ToneSupport = radlink_config::ToneSupport { ctcss: true, dcs: false };
+
+    #[tokio::test]
+    async fn a_live_tone_is_detected_and_mapped_but_applied_only_by_the_operator() {
+        let app = tone_app(CTCSS_ONLY);
+        hear(&app, 88.5, Instant::now());
+        let (s, v) = tone(&app, "/api/tone/detect", json!({"radio": 1})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!((v["status"].clone(), v["detected"].clone()), (json!("mapped"), json!("88.5 Hz")));
+        assert_eq!(v["applied"], Value::Null);
+        assert_eq!(tone(&app, "/api/tone/confirm", json!({"radio": 1, "tone": "91.5"})).await.0, StatusCode::CONFLICT);
+        let (s, v) = tone(&app, "/api/tone/confirm", json!({"radio": 1, "tone": "88.5"})).await;
+        assert_eq!((s, v["applied"].clone()), (StatusCode::OK, json!("88.5 Hz")));
+        let (_, all) = call(&app, "GET", "/api/tone", Some(OPER), None, None).await;
+        assert_eq!((all[0]["status"].clone(), all[1]["status"].clone()), (json!("applied"), json!("idle")));
+        let (_, log) = call(&app, "GET", "/api/audit", Some(OPER), None, None).await;
+        let hit = |t: &str| {
+            log.as_array().unwrap().iter().any(|e| e["kind"] == "tone" && e["event"].as_str().unwrap().contains(t))
+        };
+        assert!(hit("detected") && hit("confirmed") && hit("by dewi"), "{log}");
+        assert!(!lock(&app.core).fleet.is_tx(RadioId(1)), "tone work never keys a radio");
+    }
+
+    #[tokio::test]
+    async fn without_declared_tone_support_nothing_is_mapped() {
+        let app = tone_app(Default::default());
+        hear(&app, 88.5, Instant::now());
+        let (_, v) = tone(&app, "/api/tone/detect", json!({"radio": 1})).await;
+        assert_eq!((v["status"].clone(), v["mapped"].clone()), (json!("detected"), Value::Null));
+        assert_eq!(tone(&app, "/api/tone/select", json!({"radio": 1, "tone": "88.5"})).await.0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn the_operator_can_select_a_tone_the_radio_supports() {
+        let app = tone_app(CTCSS_ONLY);
+        let (s, v) = tone(&app, "/api/tone/select", json!({"radio": 1, "tone": "100.0"})).await;
+        assert_eq!((s, v["mapped"].clone()), (StatusCode::OK, json!("100.0 Hz")));
+        let (_, v) = tone(&app, "/api/tone/select", json!({"radio": 1, "tone": "D023N"})).await;
+        assert_eq!((v["status"].clone(), v["mapped"].clone()), (json!("unsupported"), Value::Null));
+        assert_eq!(tone(&app, "/api/tone/select", json!({"radio": 1, "tone": "x"})).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn tone_detection_needs_fresh_live_audio_from_a_receiving_radio() {
+        let detect = |app: AppState| async move { tone(&app, "/api/tone/detect", json!({"radio": 1})).await.0 };
+        let app = tone_app(CTCSS_ONLY);
+        assert_eq!(detect(app.clone()).await, StatusCode::CONFLICT, "nothing captured");
+        let old = Instant::now().checked_sub(STREAM_STALE).unwrap();
+        hear(&app, 88.5, old);
+        assert_eq!(detect(app.clone()).await, StatusCode::CONFLICT, "stale");
+        hear(&app, 88.5, Instant::now());
+        assert_eq!(detect(app.clone()).await, StatusCode::OK);
+        let auth = Authorization::new("a").unwrap();
+        lock(&app.core).fleet.request_tx(RadioId(1), Instant::now(), &auth).unwrap();
+        assert_eq!(detect(app.clone()).await, StatusCode::CONFLICT, "its own transmission is not received audio");
+        assert_eq!(tone(&app, "/api/tone/detect", json!({"radio": 9})).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "GET", "/api/tone", None, None, None).await.0, StatusCode::UNAUTHORIZED);
     }
 }

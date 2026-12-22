@@ -6,7 +6,8 @@
 //! lock that PTT needs.
 
 use std::any::Any;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,13 @@ pub struct StreamMetrics {
     pub last_error: Option<String>,
 }
 
+/// The newest captured audio, mixed down to mono and without gaps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentAudio {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+}
+
 /// Totals that survive a reconnect. Atomic so the audio callback never waits for a reader.
 #[derive(Default)]
 struct Counters {
@@ -101,6 +109,19 @@ struct Live {
     /// Queued audio is being played; running dry now is an underrun.
     playing: bool,
     fatal: Option<String>,
+    recent: VecDeque<f32>,
+    recent_rate: u32,
+}
+
+impl Live {
+    fn remember(&mut self, samples: &[f32], f: StreamFormat, keep: Duration) {
+        let channels = f.channels.max(1) as usize;
+        self.recent_rate = f.sample_rate;
+        self.recent.extend(samples.chunks_exact(channels).map(|c| c.iter().sum::<f32>() / channels as f32));
+        let max = (keep.as_secs_f64() * f.sample_rate as f64) as usize;
+        let extra = self.recent.len().saturating_sub(max);
+        self.recent.drain(..extra);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -129,6 +150,8 @@ enum Kind {
 pub struct StreamSession {
     backend: Box<dyn StreamBackend>,
     kind: Kind,
+    /// How much recent audio to keep; zero keeps none.
+    keep: Duration,
     device: Option<String>,
     state: StreamState,
     open: Option<Opened>,
@@ -152,6 +175,7 @@ impl StreamSession {
         Self {
             backend,
             kind,
+            keep: Duration::ZERO,
             device: None,
             state: StreamState::Stopped,
             open: None,
@@ -161,6 +185,27 @@ impl StreamSession {
             was_active: false,
             reconnects: 0,
             last_error: None,
+        }
+    }
+
+    /// Also keeps the newest `window` of captured audio for [`StreamSession::recent`].
+    pub fn keep_recent(mut self, window: Duration) -> Self {
+        self.keep = window;
+        self
+    }
+
+    /// The kept audio, or `None` if there is none or the stream is not active.
+    pub fn recent(&self) -> Option<RecentAudio> {
+        let o = self.open.as_ref().filter(|_| self.state == StreamState::Active)?;
+        let g = lock(&o.live);
+        (!g.recent.is_empty())
+            .then(|| RecentAudio { samples: g.recent.iter().copied().collect(), sample_rate: g.recent_rate })
+    }
+
+    /// Forgets the kept audio, so that later readings contain nothing older than this call.
+    pub fn clear_recent(&mut self) {
+        if let Some(o) = &self.open {
+            lock(&o.live).recent.clear();
         }
     }
 
@@ -244,13 +289,19 @@ impl StreamSession {
             queue: None,
             playing: false,
             fatal: None,
+            recent: VecDeque::new(),
+            recent_rate: 0,
         }));
         let counters = Arc::new(Counters::default());
+        // Samples are missing since the last kept block.
+        let gap = Arc::new(AtomicBool::new(false));
+        let keep = self.keep;
         let (l, c) = (live.clone(), counters.clone());
         let event: EventFn = {
-            let (l, c, kind) = (live.clone(), counters.clone(), self.kind);
+            let (l, c, gap, kind) = (live.clone(), counters.clone(), gap.clone(), self.kind);
             Box::new(move |e| match e {
                 StreamEvent::Xrun if kind == Kind::Capture => {
+                    gap.store(true, Ordering::Relaxed);
                     c.overruns.fetch_add(1, Ordering::Relaxed);
                 }
                 StreamEvent::Xrun => {
@@ -265,11 +316,20 @@ impl StreamSession {
                 Box::new(move |samples, format, latency| {
                     let reading = analyze(samples);
                     c.clipped.fetch_add(reading.clipped as u64, Ordering::Relaxed);
-                    // If a reader holds the lock, only this block's level display is skipped.
+                    // If a reader holds the lock, this block's level is skipped and the kept
+                    // audio restarts.
                     if let Ok(mut g) = l.try_lock() {
                         g.silent = g.silence.feed(&reading, block_ms(samples.len(), format));
                         g.level = Some(reading);
                         g.device_latency = latency;
+                        if !keep.is_zero() {
+                            if gap.swap(false, Ordering::Relaxed) {
+                                g.recent.clear();
+                            }
+                            g.remember(samples, format, keep);
+                        }
+                    } else {
+                        gap.store(true, Ordering::Relaxed);
                     }
                     c.frames.fetch_add((samples.len() / format.channels.max(1) as usize) as u64, Ordering::Relaxed);
                 }),
@@ -717,5 +777,56 @@ mod tests {
             }
             assert!(s.metrics().frames > 0);
         }
+    }
+
+    fn recording() -> (Fake, StreamSession, Instant) {
+        let (f, s, t) = capture();
+        let mut s = s.keep_recent(Duration::from_millis(10));
+        s.set_device(Some("a"));
+        s.poll(t);
+        (f, s, t)
+    }
+
+    #[test]
+    fn recent_audio_is_the_newest_window_and_only_from_an_active_stream() {
+        let (f, mut s, t) = recording();
+        f.capture(&[0.1; 480]);
+        assert!(s.recent().is_none(), "not active yet");
+        s.poll(t);
+        f.capture(&[0.2; 240]);
+        let r = s.recent().unwrap();
+        assert_eq!((r.samples.len(), r.sample_rate), (480, 48_000));
+        assert_eq!((r.samples[0], r.samples[479]), (0.1, 0.2));
+        f.emit(StreamEvent::Fatal("unplugged".into()));
+        s.poll(t);
+        assert!(s.recent().is_none());
+    }
+
+    #[test]
+    fn a_gap_or_a_reset_restarts_the_window_so_it_is_always_contiguous() {
+        let (f, mut s, t) = recording();
+        f.capture(&[0.1; 480]);
+        s.poll(t);
+        f.emit(StreamEvent::Xrun);
+        f.capture(&[0.2; 48]);
+        assert_eq!(s.recent().unwrap().samples, vec![0.2; 48]);
+        s.clear_recent();
+        f.capture(&[0.3; 48]);
+        assert_eq!(s.recent().unwrap().samples, vec![0.3; 48]);
+    }
+
+    #[test]
+    fn channels_are_mixed_down_and_nothing_is_kept_unless_asked() {
+        let (f, mut s, t) = recording();
+        let stereo = StreamFormat { sample_rate: 48_000, channels: 2 };
+        (f.0.lock().unwrap().capture.as_mut().unwrap())(&[0.5, 0.0, 0.5, 0.0], stereo, None);
+        s.poll(t);
+        assert_eq!(s.recent().unwrap().samples, vec![0.25; 2]);
+        let (f, mut s, t) = capture();
+        s.set_device(Some("a"));
+        s.poll(t);
+        f.capture(&[0.1; 480]);
+        s.poll(t);
+        assert!(s.recent().is_none());
     }
 }

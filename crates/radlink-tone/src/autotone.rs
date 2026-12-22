@@ -6,8 +6,11 @@
 //!
 //! Analog CTCSS/DCS only. This module must never be used for DMR parameters.
 
-use crate::detect::{CtcssDetection, DcsDetection, DetectConfidence};
+use crate::detect::{CtcssDetection, DcsDetection, DetectConfidence, NotFound, Reading};
 use crate::{normalize, Tone};
+
+/// History entries kept per radio.
+pub const HISTORY_MAX: usize = 100;
 
 /// What the target radio can do with tones (from its verified profile).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,9 @@ impl ToneSync {
 
     fn set(&mut self, status: ToneStatus, note: impl Into<String>) {
         self.status = status;
+        if self.history.len() == HISTORY_MAX {
+            self.history.remove(0);
+        }
         self.history.push(HistoryEntry { status, note: note.into() });
     }
 
@@ -124,6 +130,16 @@ impl ToneSync {
         }
     }
 
+    /// Takes the result of [`crate::detect::detect`].
+    pub fn observe(&mut self, r: &Reading) {
+        match r {
+            Reading::Ctcss(d) => self.observe_ctcss(d),
+            Reading::Dcs(d) => self.observe_dcs(d),
+            Reading::Nothing(NotFound::NoSignal) => self.observe_failure("no signal"),
+            Reading::Nothing(NotFound::Weak) => self.observe_failure("no tone stands out"),
+        }
+    }
+
     /// Detection failed (e.g. too little audio).
     pub fn observe_failure(&mut self, reason: &str) {
         self.detected = None;
@@ -136,6 +152,8 @@ impl ToneSync {
         if self.status != ToneStatus::Detected {
             return Err(SyncError::WrongState(self.status));
         }
+        // A refused tone must not leave the previous mapping behind.
+        self.mapped = None;
         let tone = self.detected.expect("Detected implies a tone");
         let supported = match tone {
             Tone::None => true,
@@ -276,5 +294,27 @@ mod tests {
         s.observe_ctcss(&ctcss(900, DetectConfidence::High)); // 90.0 Hz: not a standard tone
         s.map_to(BOTH).unwrap();
         assert_eq!(s.status(), ToneStatus::Unsupported);
+    }
+
+    #[test]
+    fn a_reading_without_a_tone_is_a_failure_and_keeps_the_applied_tone() {
+        let mut s = ToneSync::new(DetectConfidence::Medium);
+        s.observe(&Reading::Ctcss(ctcss(885, DetectConfidence::High)));
+        s.map_to(BOTH).unwrap();
+        s.confirm_applied("op", Tone::Ctcss { deci_hz: 885 }).unwrap();
+        s.observe(&Reading::Nothing(NotFound::NoSignal));
+        assert_eq!(s.status(), ToneStatus::Failed);
+        assert_eq!(s.detected_tone(), None);
+        assert_eq!(s.applied_tone(), Some(Tone::Ctcss { deci_hz: 885 }), "hearing nothing changes no radio");
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let mut s = ToneSync::new(DetectConfidence::Low);
+        for i in 0..HISTORY_MAX + 5 {
+            s.observe_failure(&i.to_string());
+        }
+        assert_eq!(s.history().len(), HISTORY_MAX);
+        assert_eq!(s.history().last().unwrap().note, (HISTORY_MAX + 4).to_string());
     }
 }

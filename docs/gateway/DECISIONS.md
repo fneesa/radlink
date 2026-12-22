@@ -96,4 +96,4 @@ Not done yet: Programming does not export profiles (no radio read/write exists).
 
 ## Audit follow-up (2026-12-22)
 
-The sections above describe the state on 2026-12-07. Changes since then (persistent audit format, rate limits, readiness, capture streams, token file, network binding) are in [AUDIT-2026-12-22](AUDIT-2026-12-22.md) and [SECURITY](SECURITY.md).
+The sections above describe the state on 2026-12-07. Changes since then (persistent audit format, rate limits, readiness, capture streams, token file, network binding, AutoTone from live audio, Linux packaging) are in [AUDIT-2026-12-22](AUDIT-2026-12-22.md) and [SECURITY](SECURITY.md).

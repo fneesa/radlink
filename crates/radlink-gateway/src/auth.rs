@@ -25,6 +25,7 @@ pub enum Action {
     Transmit,
     Release,
     Simulate,
+    Tone,
     ReadConfig,
     CheckConfig,
     ExportAudit,
@@ -34,7 +35,7 @@ pub enum Action {
 impl Action {
     pub fn min_role(self) -> Role {
         match self {
-            Self::View | Self::Transmit | Self::Release | Self::Simulate => Role::Operator,
+            Self::View | Self::Transmit | Self::Release | Self::Simulate | Self::Tone => Role::Operator,
             Self::ReadConfig | Self::CheckConfig | Self::ExportAudit | Self::ClearFault => Role::Admin,
         }
     }

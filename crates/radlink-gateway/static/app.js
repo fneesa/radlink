@@ -40,8 +40,20 @@ async function refresh() {
   const hb = $('health'); hb.replaceChildren(el('div', h.ready ? 'Ready (' + h.mode + ')' : 'NOT ready', h.ready ? 'ok' : 'err'));
   for (const [k, c] of Object.entries(h.subsystems)) hb.append(el('div', k + ': ' + c.detail, c.ok ? 'ok' : 'err'));
   hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
+  tones(await api('/api/tone'));
   events('incidents', await api('/api/incidents'));
   events('audit', await api('/api/audit'));
+}
+function tones(r) {
+  if (!r.ok) return;
+  const pick = $('tradio');
+  if (pick.options.length !== r.data.length) pick.replaceChildren(...r.data.map((t) => { const o = el('option', t.name); o.value = t.radio; return o; }));
+  $('tones').replaceChildren(...r.data.map((t) => {
+    const tr = el('tr');
+    const note = t.history.length ? t.history[0].note : '';
+    for (const v of [t.name, t.status.replace('_', ' '), t.detected || '–', t.mapped || '–', t.applied || '–', note]) tr.append(el('td', v));
+    return tr;
+  }));
 }
 function events(id, r) {
   const box = $(id); box.replaceChildren();
@@ -73,5 +85,9 @@ async function act(path, body) {
   if (!r.ok) alert((r.data && r.data.error) || ('failed ' + r.status));
   refresh();
 }
+const toneBody = () => ({ radio: Number($('tradio').value), tone: $('ttone').value });
+$('tdetect').onclick = () => act('/api/tone/detect', { radio: toneBody().radio });
+$('tselect').onclick = () => act('/api/tone/select', toneBody());
+$('tconfirm').onclick = () => act('/api/tone/confirm', toneBody());
 $('estop').onclick = () => act('/api/tx/emergency-release', {});
 refresh(); loadConfig(); setInterval(refresh, 2000);

@@ -30,6 +30,8 @@ pub fn analyze(samples: &[f32]) -> LevelReading {
     let mut peak = 0f32;
     let mut sum_sq = 0f64;
     for &s in samples {
+        // Broken samples count as full scale, so they show up as clipping.
+        let s = if s.is_finite() { s } else { 1.0 };
         peak = peak.max(s.abs());
         sum_sq += (s as f64) * (s as f64);
     }
@@ -216,5 +218,13 @@ mod tests {
         let r = analyze(&got);
         assert!((r.peak_dbfs + 6.02).abs() < 0.3);
         assert_eq!((rb.overruns, rb.underruns), (0, 0));
+    }
+
+    #[test]
+    fn a_non_finite_sample_reads_as_clipping_not_as_silence() {
+        for bad in [f32::NAN, f32::INFINITY] {
+            let r = analyze(&[0.0, bad, 0.0]);
+            assert!(r.clipped && r.rms_dbfs > -10.0 && r.peak_dbfs == 0.0, "{r:?}");
+        }
     }
 }

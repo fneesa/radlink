@@ -81,6 +81,18 @@ pub struct RadioConfig {
     pub ptt: PttMethod,
     #[serde(default = "default_max_tx")]
     pub max_tx_secs: u32,
+    #[serde(default)]
+    pub tones: ToneSupport,
+}
+
+/// Which tones the operator knows this radio can be set to. Nothing is assumed from the model name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToneSupport {
+    #[serde(default)]
+    pub ctcss: bool,
+    #[serde(default)]
+    pub dcs: bool,
 }
 
 fn default_gateway_id() -> String {

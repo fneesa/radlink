@@ -20,6 +20,7 @@ remote_access = "disabled"       # "behind_tls_proxy" allows a non-local --addr;
 
 [audio]
 capture = false                  # true: open capture streams, show levels, and require them for TX
+                                 # (also needed for AutoTone detection)
 
 [[radios]]
 id = 1
@@ -31,6 +32,10 @@ max_tx_secs = 60
 name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
 [radios.audio_out]
 name_contains = "REPLACE-WITH-VHF-SOUNDCARD-NAME"
+# Tones you KNOW this radio can be set to. Without it AutoTone only reports what it hears.
+# [radios.tones]
+# ctcss = true
+# dcs = true
 
 [[radios]]
 id = 2

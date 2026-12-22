@@ -95,6 +95,7 @@ impl RadioProfile {
             audio_out,
             ptt: PttMethod::Unverified,
             max_tx_secs: 60,
+            tones: Default::default(),
         }
     }
 }

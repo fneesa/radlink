@@ -12,6 +12,7 @@ radlink-bridge = { workspace = true }
 radlink-audio = { workspace = true }
 radlink-diag = { workspace = true }
 radlink-profile = { workspace = true }
+radlink-tone = { workspace = true }
 toml = "0.8"
 serde = { workspace = true }
 serde_json = { workspace = true }
