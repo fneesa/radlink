@@ -39,15 +39,17 @@ jobs:
       - name: Advisories, licenses, sources
         run: cargo deny --exclude radlink-desktop check
 
+  # Built on Debian 12 so that the released binaries run on every system with glibc 2.36 or newer.
   linux-test:
     runs-on: ubuntu-latest
+    container: debian:12
     steps:
+      - run: apt-get update && apt-get install -y ca-certificates curl git build-essential pkg-config libasound2-dev
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       # Includes the validation of configs/gateway.example.toml.
       - run: cargo test --locked --workspace --exclude radlink-desktop
       - run: cargo build --locked --release -p radlink-gateway -p radlink-web
@@ -60,6 +62,7 @@ jobs:
             packaging/linux/radlink-gateway.service configs/gateway.example.toml LICENSE NOTICE "dist/$d/"
           echo "commit $GITHUB_SHA, workflow run $GITHUB_RUN_ID" > "dist/$d/BUILD-INFO.txt"
           tar -C dist -czf "dist/$d.tar.gz" "$d"
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | "dist/$d/radlink-gateway" --hash-token
           rm -r "dist/$d"
           cd dist && sha256sum "$d.tar.gz" > "$d.tar.gz.sha256"
       - uses: actions/upload-artifact@v4

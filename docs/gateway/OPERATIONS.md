@@ -4,7 +4,7 @@ The gateway is still a simulation: it has no physical PTT adapter. This guide co
 
 ## Install
 
-Needs a 64-bit x86 system with systemd, a glibc at least as new as the CI build machine's, and `libasound2`.
+Needs a 64-bit x86 system with systemd, glibc 2.36 or newer (Debian 12, Ubuntu 24.04), and `libasound2`.
 
 ```bash
 sha256sum -c radlink-linux-x86_64.tar.gz.sha256
