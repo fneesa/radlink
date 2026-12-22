@@ -50,6 +50,10 @@ The dashboard shows the group, who is speaking, and the last problem. After a re
 - The audit log names the speaker, for example `voice: Post 3`. For what a radio receives, the group sees the name of the radio: the gateway cannot know who is talking on the channel.
 - Without the voice server the gateway goes on working, and tries to connect again. It does not count as "not ready".
 
+To test without a radio, `POST /api/sim/rx` with `{"radio": 1, "active": true}` lets the group hear a tone until you send `false`. Real people hear it.
+
 ## Before you connect a radio
 
 Everybody in the group hears what is said on the channel, wherever they are, and the other way round. Make sure that the people on the channel know this, and that your licence and the local rules allow forwarding and remote transmission. Noise that opens the squelch also takes the floor: use a tone squelch on a busy frequency.
+
+**Never put two radios that hear each other into the same group if one of them may transmit**, for example two sites on the same frequency with overlapping coverage. The second radio repeats what the first receives, the first receives that again, and the channel stays busy until the time limit.

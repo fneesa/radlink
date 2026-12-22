@@ -147,7 +147,7 @@ Send `Authorization: Bearer <token>`. With the shared tokens, commands also need
 | `GET /api/audit` · `GET /api/incidents` | operator | Recent events · problems only |
 | `POST /api/tx/request` · `/release` · `/emergency-release` | operator | PTT |
 | `GET /api/tone` · `POST /api/tone/detect` · `/select` · `/confirm` | operator | AutoTone |
-| `POST /api/sim/rx` | operator | Simulate a received signal |
+| `POST /api/sim/rx` | operator | Simulate a received signal; the voice group of the radio hears a test tone |
 | `POST /api/tx/clear-fault` | admin | Return a checked radio to service |
 | `GET /api/audit/export` | admin | Export with operator names replaced |
 | `GET /api/config` · `POST /api/config/validate` · `/merge-profile` | admin | Read, check and merge; never applied while running |

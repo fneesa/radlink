@@ -349,7 +349,7 @@ impl Link {
     }
 }
 
-/// Proves to the voice server who the radio is. Beside the configuration, for the owner only.
+/// Proves to the voice server who the radio is. Beside the configuration; see [`protect`].
 fn token_file(config: &Path, radio: u8) -> PathBuf {
     config.with_file_name(format!("voice-{radio}.token"))
 }
