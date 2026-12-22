@@ -104,6 +104,11 @@ impl Peer {
         Ok(answer.to_sdp_string())
     }
 
+    /// The next offer defines this media section as a new one.
+    pub fn forget(&mut self, mid: Mid) {
+        self.rtc.direct_api().remove_media(mid);
+    }
+
     async fn described(&mut self) -> Res<()> {
         self.drain().await?;
         self.described = true;

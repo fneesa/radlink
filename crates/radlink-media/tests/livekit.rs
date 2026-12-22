@@ -86,6 +86,32 @@ async fn two_rooms_hear_each_other() {
     }
 }
 
+/// The server uses the place of somebody who left for the next one. A phone that lost its network
+/// comes back while the server still has its old connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_comes_later_is_heard_too() {
+    let Some(url) = livekit() else { return };
+    let (_b, mut eb) = Room::join(&url, &token("b", "back", SECRET), false);
+    ready(&mut eb).await;
+    let mut last = None;
+    let mut heard = vec![];
+    for (n, who) in ["a", "a", "c", "a", "a", "c", "c", "a"].into_iter().enumerate() {
+        // Sometimes the last one has left properly.
+        if n % 3 == 2 {
+            drop(last.take());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let (a, mut ea) = Room::join(&url, &token(who, "back", SECRET), true);
+        ready(&mut ea).await;
+        a.speak(true);
+        let all = tone(&a, &mut eb, 40).await;
+        heard.push(all.iter().filter(|(d, peak)| d == who && *peak > 5_000).count());
+        a.speak(false);
+        last = Some((a, ea));
+    }
+    assert!(heard.iter().all(|n| *n > 20), "packets of 40: {heard:?}");
+}
+
 /// Many sound cards deliver more than 20 ms at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn sound_in_large_blocks_arrives_whole() {

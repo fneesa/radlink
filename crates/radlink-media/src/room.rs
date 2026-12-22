@@ -21,7 +21,8 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::peer::{Packet, Peer, Res};
-use crate::{sdp, FRAME, RATE};
+use crate::sdp::{self, Track};
+use crate::{FRAME, RATE};
 
 /// Time until everything stands.
 const JOIN: Duration = Duration::from_secs(15);
@@ -201,14 +202,31 @@ struct Joined {
     ready: bool,
     /// Participant of LiveKit to device.
     names: HashMap<String, String>,
-    /// Media section to participant.
-    owners: HashMap<String, String>,
+    /// By media section.
+    tracks: HashMap<String, Track>,
+    /// The last source of each media section, also of those without a track now.
+    sources: HashMap<String, String>,
     voices: HashMap<Mid, Voice>,
 }
 
 impl Joined {
     fn know(&mut self, all: Vec<ParticipantInfo>) {
         self.names.extend(all.into_iter().map(|p| (p.sid, p.identity)));
+    }
+
+    /// The server uses the media section of somebody who left for the next one. str0m would go on
+    /// with the sequence numbers of the old source and drop everything from the new one if its
+    /// numbers happen to be lower, so such a section has to start from the beginning.
+    fn renew(&mut self) {
+        for (section, track) in &self.tracks {
+            let Some(source) = &track.source else { continue };
+            let before = self.sources.insert(section.clone(), source.clone());
+            if before.is_some_and(|b| b != *source) {
+                let mid = Mid::from(section.as_str());
+                self.peers[DOWN].forget(mid);
+                self.voices.remove(&mid);
+            }
+        }
     }
 
     async fn told(&mut self, m: Told) -> Res<()> {
@@ -238,7 +256,8 @@ impl Joined {
                 }
             }
             Told::Offer(o) => {
-                self.owners = sdp::owners(&o.sdp);
+                self.tracks = sdp::tracks(&o.sdp);
+                self.renew();
                 let answer = self.peers[DOWN].answer(&o.sdp).await?;
                 self.signal.ask(Ask::Answer(described("answer", answer, o.id))).await?;
             }
@@ -282,7 +301,7 @@ impl Joined {
     }
 
     fn voice(&mut self, d: MediaData, events: &mpsc::Sender<Event>) -> Res<()> {
-        let device = self.owners.get(&d.mid.to_string()).and_then(|p| self.names.get(p));
+        let device = self.tracks.get(&d.mid.to_string()).and_then(|t| self.names.get(&t.owner));
         let Some(device) = device.cloned() else { return Ok(()) };
         let voice = match self.voices.entry(d.mid) {
             std::collections::hash_map::Entry::Occupied(v) => v.into_mut(),
@@ -332,7 +351,8 @@ async fn run(
         stands: [false; 2],
         ready: false,
         names: HashMap::new(),
-        owners: HashMap::new(),
+        tracks: HashMap::new(),
+        sources: HashMap::new(),
         voices: HashMap::new(),
     };
     let mut clock = Clock::default();
