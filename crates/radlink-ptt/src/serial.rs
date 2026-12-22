@@ -22,6 +22,8 @@ pub enum Pin {
 /// An open port.
 trait Lines: Send {
     fn set(&self, pin: Pin, on: bool) -> io::Result<()>;
+    /// Nobody else may open the port now, and closing it lowers the lines.
+    fn keep(&self) -> io::Result<()>;
 }
 
 type Open = Box<dyn FnMut() -> io::Result<Box<dyn Lines>> + Send>;
@@ -33,6 +35,9 @@ impl Lines for serial2::SerialPort {
             Pin::Dtr => self.set_dtr(on),
         }
     }
+    fn keep(&self) -> io::Result<()> {
+        protect(self)
+    }
 }
 
 #[cfg(unix)]
@@ -42,11 +47,10 @@ fn open(port: &str) -> io::Result<serial2::SerialPort> {
     Ok(rustix::fs::open(port, flags, Mode::empty())?.into())
 }
 
-/// Not needed to key the radio, so it comes after the lines were lowered.
 #[cfg(unix)]
 fn protect(port: &serial2::SerialPort) -> io::Result<()> {
     use rustix::termios::{ioctl_tiocexcl, tcgetattr, tcsetattr, ControlModes, OptionalActions};
-    // No other program may open it now; that would raise the lines again.
+    // Opening it once more would raise the lines again.
     ioctl_tiocexcl(port)?;
     // Closing the port lowers the lines. This is the default, but other programs can change it.
     let mut t = tcgetattr(port)?;
@@ -72,12 +76,6 @@ fn protect(_: &serial2::SerialPort) -> io::Result<()> {
     Ok(())
 }
 
-/// Lowers both lines, the PTT first: they may be up since the port was opened.
-fn lower(lines: &dyn Lines, pin: Pin) -> io::Result<()> {
-    lines.set(pin, false)?;
-    lines.set(if pin == Pin::Rts { Pin::Dtr } else { Pin::Rts }, false)
-}
-
 struct Wire {
     open: Open,
     pin: Pin,
@@ -90,7 +88,10 @@ impl Wire {
             Some(l) => l,
             None => {
                 let l = (self.open)()?;
-                lower(&*l, self.pin)?;
+                // Opening may have raised both. The PTT first.
+                l.set(self.pin, false)?;
+                l.set(if self.pin == Pin::Rts { Pin::Dtr } else { Pin::Rts }, false)?;
+                l.keep()?;
                 l
             }
         };
@@ -124,12 +125,7 @@ pub struct SerialPtt {
 impl SerialPtt {
     pub fn new(port: &str, pin: Pin) -> Self {
         let name = port.to_string();
-        let open = move || {
-            let p = open(&name)?;
-            lower(&p, pin)?;
-            protect(&p)?;
-            Ok(Box::new(p) as Box<dyn Lines>)
-        };
+        let open = move || Ok(Box::new(open(&name)?) as Box<dyn Lines>);
         Self::with(Box::new(open), port, pin)
     }
 
@@ -253,6 +249,10 @@ mod tests {
             self.0.log.lock().unwrap().push(format!("{pin:?} {}", if on { "on" } else { "off" }));
             Ok(())
         }
+        fn keep(&self) -> io::Result<()> {
+            self.0.log.lock().unwrap().push("keep".into());
+            Ok(())
+        }
     }
 
     impl Drop for FakeLines {
@@ -281,7 +281,7 @@ mod tests {
             let mut p = f.ptt(pin);
             assert!(f.log().is_empty(), "nothing is opened before the first use");
             p.set(false).unwrap();
-            assert_eq!(f.log(), ["open", first, second, first]);
+            assert_eq!(f.log(), ["open", first, second, "keep", first]);
             p.set(true).unwrap();
             p.set(false).unwrap();
             assert_eq!(f.log(), [on, first]);
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(f.log(), ["close"]);
         *f.gone.lock().unwrap() = None;
         p.set(false).unwrap();
-        assert_eq!(f.log(), ["open", "Rts off", "Dtr off", "Rts off"], "back, and not keyed");
+        assert_eq!(f.log(), ["open", "Rts off", "Dtr off", "keep", "Rts off"], "back, and not keyed");
     }
 
     #[test]
