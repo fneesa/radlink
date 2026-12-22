@@ -104,12 +104,18 @@ async fn whoever_comes_later_is_heard_too() {
         let (a, mut ea) = Room::join(&url, &token(who, "back", SECRET), true);
         ready(&mut ea).await;
         a.speak(true);
-        let all = tone(&a, &mut eb, 40).await;
-        heard.push(all.iter().filter(|(d, peak)| d == who && *peak > 5_000).count());
+        // The connection for the new voice takes a moment, longer on a busy computer.
+        let loud = |all: Vec<(String, i16)>| all.iter().filter(|(d, peak)| d == who && *peak > 5_000).count();
+        let mut wait = 0;
+        while loud(tone(&a, &mut eb, 5).await) == 0 && wait < 40 {
+            wait += 1;
+        }
+        heard.push((wait * 100, loud(tone(&a, &mut eb, 40).await)));
         a.speak(false);
         last = Some((a, ea));
     }
-    assert!(heard.iter().all(|n| *n > 20), "packets of 40: {heard:?}");
+    eprintln!("ms until the voice came, packets of 40 after that: {heard:?}");
+    assert!(heard.iter().all(|(_, n)| *n > 30), "{heard:?}");
 }
 
 /// Many sound cards deliver more than 20 ms at once.
