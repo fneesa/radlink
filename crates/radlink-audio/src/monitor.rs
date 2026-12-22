@@ -59,6 +59,14 @@ impl SelectionTracker {
         Self { stable_for, slots }
     }
 
+    /// The tracked radios, each once.
+    pub fn radios(&self) -> Vec<u8> {
+        let mut v: Vec<u8> = self.slots.iter().map(|s| s.radio).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub fn state(&self, radio: u8, direction: Direction) -> Option<&SlotState> {
         self.slots.iter().find(|s| s.radio == radio && s.direction == direction).map(|s| &s.reported)
     }

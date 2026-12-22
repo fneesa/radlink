@@ -108,6 +108,10 @@ impl RingBuffer {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
     /// Latency caused by the current buffer contents, in milliseconds.
     pub fn latency_ms(&self) -> f32 {
         let frames = self.data.len() as f32 / self.channels.max(1) as f32;

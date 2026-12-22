@@ -5,12 +5,16 @@
 //! adapter must obey:
 //! - probing only goes through [`ProbeChannel`], which is limited by a budget (bytes, attempts, time);
 //! - read/write is refused unless the adapter's capability status is at least `PartiallyVerified`;
-//! - writing requires a [`WriteToken`] (user confirmation + saved backup) and is always
-//!   followed by verification; an interruption or mismatch yields `NeedsManualCheck`, never success.
+//! - every read and write runs under one deadline for the whole operation;
+//! - writing requires a [`WriteToken`] (user confirmation + a backup re-checked on disk, bound to one
+//!   device) and is always followed by verification; an interruption or mismatch yields `NeedsManualCheck`, never success.
 
 use std::time::{Duration, Instant};
 
 use radlink_domain::Confidence;
+
+mod backup;
+pub use backup::{BackupArtifact, BackupError, DeviceIdentity};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportError {
@@ -52,6 +56,7 @@ pub struct AdapterCapabilities {
 pub struct ProbeBudget {
     pub max_bytes_sent: usize,
     pub max_attempts: u8,
+    pub max_reads: u32,
     pub total_timeout: Duration,
 }
 
@@ -76,11 +81,12 @@ pub struct ProbeChannel<'a> {
     started: Instant,
     bytes_sent: usize,
     attempts: u8,
+    reads: u32,
 }
 
 impl<'a> ProbeChannel<'a> {
     pub fn new(transport: &'a mut dyn Transport, budget: ProbeBudget) -> Self {
-        Self { transport, budget, started: Instant::now(), bytes_sent: 0, attempts: 0 }
+        Self { transport, budget, started: Instant::now(), bytes_sent: 0, attempts: 0, reads: 0 }
     }
 
     fn remaining(&self) -> Option<Duration> {
@@ -103,11 +109,47 @@ impl<'a> ProbeChannel<'a> {
 
     pub fn receive(&mut self, buf: &mut [u8]) -> Result<usize, ProtocolError> {
         let remaining = self.remaining().ok_or(ProtocolError::BudgetExceeded("time"))?;
+        if self.reads >= self.budget.max_reads {
+            return Err(ProtocolError::BudgetExceeded("reads"));
+        }
+        self.reads += 1;
         Ok(self.transport.read(buf, remaining)?)
     }
 
     pub fn bytes_sent(&self) -> usize {
         self.bytes_sent
+    }
+}
+
+/// Applies one deadline to a whole operation, however many transfers the adapter makes and
+/// whatever timeout it passes to each.
+struct DeadlineTransport<'a> {
+    inner: &'a mut dyn Transport,
+    deadline: Instant,
+}
+
+impl<'a> DeadlineTransport<'a> {
+    fn new(inner: &'a mut dyn Transport, total: Duration) -> Self {
+        Self { inner, deadline: Instant::now() + total }
+    }
+    fn clamp(&self, timeout: Duration) -> Result<Duration, TransportError> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            Err(TransportError::Timeout)
+        } else {
+            Ok(timeout.min(left))
+        }
+    }
+}
+
+impl Transport for DeadlineTransport<'_> {
+    fn write_all(&mut self, data: &[u8], timeout: Duration) -> Result<(), TransportError> {
+        let t = self.clamp(timeout)?;
+        self.inner.write_all(data, t)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize, TransportError> {
+        let t = self.clamp(timeout)?;
+        self.inner.read(buf, t)
     }
 }
 
@@ -122,32 +164,29 @@ pub enum ProbeOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawImage(pub Vec<u8>);
 
-/// Proof of user confirmation for writing. Created by the UI after a confirmation dialog.
+/// What the user confirmed in the UI: write to this device, which has this backup.
 #[derive(Debug, Clone)]
 pub struct UserConfirmation {
-    pub device_label: String,
-    pub backup_saved: bool,
+    pub device: DeviceIdentity,
+    pub backup: BackupArtifact,
 }
 
-/// Write token. It cannot be created without a valid confirmation and cannot be copied.
+/// Write token for one device. It cannot be created without a backup that verifies, and cannot be copied.
 #[derive(Debug)]
-pub struct WriteToken(());
+pub struct WriteToken {
+    device: DeviceIdentity,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenError {
-    NoBackup,
-    NoDevice,
+    Backup(BackupError),
 }
 
 impl WriteToken {
+    /// Re-reads the backup from disk; a missing, damaged or foreign backup yields no token.
     pub fn from_confirmation(c: &UserConfirmation) -> Result<Self, TokenError> {
-        if c.device_label.trim().is_empty() {
-            return Err(TokenError::NoDevice);
-        }
-        if !c.backup_saved {
-            return Err(TokenError::NoBackup);
-        }
-        Ok(Self(()))
+        c.backup.load(&c.device).map_err(TokenError::Backup)?;
+        Ok(Self { device: c.device.clone() })
     }
 }
 
@@ -167,7 +206,12 @@ pub trait ProtocolAdapter: Send {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
-    NotTrusted { operation: &'static str, status: CapabilityStatus },
+    NotTrusted {
+        operation: &'static str,
+        status: CapabilityStatus,
+    },
+    /// The token was issued for another device.
+    WrongDevice,
     Protocol(ProtocolError),
 }
 
@@ -203,13 +247,15 @@ impl<'a> Guarded<'a> {
         if !status.is_trusted() {
             return Err(GateError::NotTrusted { operation: "read", status });
         }
-        self.adapter.read_image(t, timeout).map_err(GateError::Protocol)
+        self.adapter.read_image(&mut DeadlineTransport::new(t, timeout), timeout).map_err(GateError::Protocol)
     }
 
-    /// Write, then read back and compare.
+    /// Write, then read back and compare. `target` is the device identified just before writing;
+    /// `timeout` covers the write and the read-back together.
     pub fn write_and_verify(
         &mut self,
         t: &mut dyn Transport,
+        target: &DeviceIdentity,
         image: &RawImage,
         token: WriteToken,
         timeout: Duration,
@@ -221,6 +267,10 @@ impl<'a> Guarded<'a> {
         if !caps.read.is_trusted() {
             return Err(GateError::NotTrusted { operation: "read-back", status: caps.read });
         }
+        if token.device != *target {
+            return Err(GateError::WrongDevice);
+        }
+        let t = &mut DeadlineTransport::new(t, timeout);
         if let Err(e) = self.adapter.write_image(t, image, &token, timeout) {
             return Ok(WriteOutcome::NeedsManualCheck(format!("write interrupted: {e:?}")));
         }
@@ -275,6 +325,7 @@ mod tests {
         caps: AdapterCapabilities,
         image: Vec<u8>,
         corrupt_on_write: bool,
+        truncate_on_write: bool,
         probe_payload: Vec<u8>,
     }
 
@@ -284,6 +335,7 @@ mod tests {
                 caps: AdapterCapabilities { identify: CapabilityStatus::Experimental, read, write },
                 image: vec![1, 2, 3],
                 corrupt_on_write: false,
+                truncate_on_write: false,
                 probe_payload: vec![0xAA],
             }
         }
@@ -313,20 +365,45 @@ mod tests {
         ) -> Result<(), ProtocolError> {
             t.write_all(&image.0, timeout)?;
             self.image = if self.corrupt_on_write { vec![9] } else { image.0.clone() };
+            if self.truncate_on_write {
+                self.image.pop();
+            }
             Ok(())
         }
     }
 
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn tmp() -> TempDir {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        TempDir(std::env::temp_dir().join(format!("radlink-backup-{}-{n}", std::process::id())))
+    }
+
+    fn device() -> DeviceIdentity {
+        DeviceIdentity::new("synthetic", "test radio", "SN-1").unwrap()
+    }
+
+    fn confirm(device: DeviceIdentity, backup: &BackupArtifact) -> UserConfirmation {
+        UserConfirmation { device, backup: backup.clone() }
+    }
+
     fn token() -> WriteToken {
-        WriteToken::from_confirmation(&UserConfirmation { device_label: "test radio".into(), backup_saved: true })
-            .unwrap()
+        let d = tmp();
+        let b = BackupArtifact::save(&d.0, &device(), &RawImage(vec![1, 2, 3])).unwrap();
+        WriteToken::from_confirmation(&confirm(device(), &b)).unwrap()
     }
 
     #[test]
     fn probe_budget_blocks_bytes_before_they_leave() {
         let mut t = MockTransport::default();
         let mut fake = Fake::new(CapabilityStatus::Unknown, CapabilityStatus::Unknown);
-        let budget = ProbeBudget { max_bytes_sent: 1, max_attempts: 5, total_timeout: T };
+        let budget = ProbeBudget { max_bytes_sent: 1, max_attempts: 5, max_reads: 5, total_timeout: T };
         let r = Guarded::new(&mut fake).identify(&mut t, budget);
         assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("bytes"))));
         assert_eq!(t.sent, vec![0xAA], "only the first byte may leave");
@@ -336,7 +413,7 @@ mod tests {
     fn probe_attempt_limit_is_enforced() {
         let mut t = MockTransport::default();
         let mut fake = Fake::new(CapabilityStatus::Unknown, CapabilityStatus::Unknown);
-        let budget = ProbeBudget { max_bytes_sent: 100, max_attempts: 1, total_timeout: T };
+        let budget = ProbeBudget { max_bytes_sent: 100, max_attempts: 1, max_reads: 5, total_timeout: T };
         let r = Guarded::new(&mut fake).identify(&mut t, budget);
         assert_eq!(r, Err(GateError::Protocol(ProtocolError::BudgetExceeded("attempts"))));
         assert_eq!(t.sent.len(), 1);
@@ -355,24 +432,148 @@ mod tests {
     fn write_is_refused_unless_trusted_and_sends_nothing() {
         let mut t = MockTransport::default();
         let mut fake = Fake::new(CapabilityStatus::Verified, CapabilityStatus::Experimental);
-        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &RawImage(vec![1]), token(), T);
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &device(), &RawImage(vec![1]), token(), T);
         assert!(matches!(r, Err(GateError::NotTrusted { operation: "write", .. })));
         assert!(t.sent.is_empty());
     }
 
     #[test]
-    fn token_requires_backup_and_device() {
-        let no_backup = UserConfirmation { device_label: "x".into(), backup_saved: false };
-        assert_eq!(WriteToken::from_confirmation(&no_backup).unwrap_err(), TokenError::NoBackup);
-        let no_dev = UserConfirmation { device_label: " ".into(), backup_saved: true };
-        assert_eq!(WriteToken::from_confirmation(&no_dev).unwrap_err(), TokenError::NoDevice);
+    fn device_identity_needs_every_part() {
+        assert!(DeviceIdentity::new("synthetic", " ", "SN-1").is_none());
+        assert!(DeviceIdentity::new("synthetic", "test radio", "").is_none());
+    }
+
+    #[test]
+    fn token_needs_a_backup_that_is_still_on_disk_and_unchanged() {
+        let d = tmp();
+        let b = BackupArtifact::save(&d.0, &device(), &RawImage(vec![1, 2, 3])).unwrap();
+        assert!(WriteToken::from_confirmation(&confirm(device(), &b)).is_ok());
+        std::fs::write(b.image_path(), [1, 2, 4]).unwrap();
+        assert_eq!(
+            WriteToken::from_confirmation(&confirm(device(), &b)).unwrap_err(),
+            TokenError::Backup(BackupError::Corrupt)
+        );
+        std::fs::remove_file(b.image_path()).unwrap();
+        assert!(matches!(
+            WriteToken::from_confirmation(&confirm(device(), &b)).unwrap_err(),
+            TokenError::Backup(BackupError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn token_refuses_a_backup_of_another_device() {
+        let d = tmp();
+        let other = DeviceIdentity::new("synthetic", "test radio", "SN-2").unwrap();
+        let b = BackupArtifact::save(&d.0, &other, &RawImage(vec![1])).unwrap();
+        assert_eq!(
+            WriteToken::from_confirmation(&confirm(device(), &b)).unwrap_err(),
+            TokenError::Backup(BackupError::WrongDevice)
+        );
+    }
+
+    #[test]
+    fn empty_backup_is_refused() {
+        let d = tmp();
+        assert_eq!(BackupArtifact::save(&d.0, &device(), &RawImage(vec![])).unwrap_err(), BackupError::Empty);
+    }
+
+    #[test]
+    fn backup_can_be_reopened_from_its_metadata_and_never_overwrites_another() {
+        let d = tmp();
+        let a = BackupArtifact::save(&d.0, &device(), &RawImage(vec![1, 2])).unwrap();
+        let b = BackupArtifact::save(&d.0, &device(), &RawImage(vec![3, 4])).unwrap();
+        assert_ne!(a.image_path(), b.image_path());
+        let again = BackupArtifact::open(a.metadata_path()).unwrap();
+        assert_eq!(again, a);
+        assert_eq!(again.load(&device()).unwrap(), RawImage(vec![1, 2]));
+    }
+
+    #[test]
+    fn token_is_bound_to_the_device_it_was_issued_for() {
+        let mut t = MockTransport::default();
+        let mut fake = Fake::new(CapabilityStatus::Verified, CapabilityStatus::Verified);
+        let other = DeviceIdentity::new("synthetic", "test radio", "SN-2").unwrap();
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &other, &RawImage(vec![7]), token(), T);
+        assert_eq!(r, Err(GateError::WrongDevice));
+        assert!(t.sent.is_empty());
+    }
+
+    #[test]
+    fn probe_read_limit_is_enforced() {
+        let mut t = MockTransport { replies: vec![vec![1]; 10], ..Default::default() };
+        let mut ch = ProbeChannel::new(
+            &mut t,
+            ProbeBudget { max_bytes_sent: 1, max_attempts: 1, max_reads: 2, total_timeout: T },
+        );
+        let mut buf = [0; 4];
+        ch.receive(&mut buf).unwrap();
+        ch.receive(&mut buf).unwrap();
+        assert_eq!(ch.receive(&mut buf), Err(ProtocolError::BudgetExceeded("reads")));
+    }
+
+    /// Reads one byte at a time forever, passing the full timeout each time like a naive adapter.
+    struct Dribble;
+    impl ProtocolAdapter for Dribble {
+        fn family(&self) -> &'static str {
+            "synthetic"
+        }
+        fn capabilities(&self) -> AdapterCapabilities {
+            let v = CapabilityStatus::Verified;
+            AdapterCapabilities { identify: v, read: v, write: v }
+        }
+        fn probe(&mut self, _: &mut ProbeChannel<'_>) -> Result<ProbeOutcome, ProtocolError> {
+            Ok(ProbeOutcome::NoResponse)
+        }
+        fn read_image(&mut self, t: &mut dyn Transport, timeout: Duration) -> Result<RawImage, ProtocolError> {
+            loop {
+                t.read(&mut [0; 1], timeout)?;
+            }
+        }
+        fn write_image(
+            &mut self,
+            t: &mut dyn Transport,
+            _: &RawImage,
+            _: &WriteToken,
+            timeout: Duration,
+        ) -> Result<(), ProtocolError> {
+            self.read_image(t, timeout).map(|_| ())
+        }
+    }
+    struct Endless;
+    impl Transport for Endless {
+        fn write_all(&mut self, _: &[u8], _: Duration) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn read(&mut self, _: &mut [u8], _: Duration) -> Result<usize, TransportError> {
+            std::thread::sleep(Duration::from_millis(1));
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn the_timeout_covers_the_whole_operation() {
+        let limit = Duration::from_millis(50);
+        let r = Guarded::new(&mut Dribble).read(&mut Endless, limit);
+        assert_eq!(r, Err(GateError::Protocol(ProtocolError::Transport(TransportError::Timeout))));
+        let r =
+            Guarded::new(&mut Dribble).write_and_verify(&mut Endless, &device(), &RawImage(vec![1]), token(), limit);
+        assert!(matches!(r, Ok(WriteOutcome::NeedsManualCheck(_))));
+    }
+
+    #[test]
+    fn partial_readback_needs_manual_check() {
+        let mut t = MockTransport::default();
+        let mut fake = Fake::new(CapabilityStatus::Verified, CapabilityStatus::Verified);
+        fake.truncate_on_write = true;
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &device(), &RawImage(vec![7, 8]), token(), T);
+        assert!(matches!(r, Ok(WriteOutcome::NeedsManualCheck(_))));
     }
 
     #[test]
     fn verified_write_roundtrip() {
         let mut t = MockTransport::default();
         let mut fake = Fake::new(CapabilityStatus::PartiallyVerified, CapabilityStatus::PartiallyVerified);
-        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &RawImage(vec![7, 8]), token(), T);
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &device(), &RawImage(vec![7, 8]), token(), T);
         assert_eq!(r, Ok(WriteOutcome::Verified));
     }
 
@@ -380,7 +581,7 @@ mod tests {
     fn interrupted_write_needs_manual_check() {
         let mut t = MockTransport { fail_writes: true, ..Default::default() };
         let mut fake = Fake::new(CapabilityStatus::Verified, CapabilityStatus::Verified);
-        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &RawImage(vec![7]), token(), T);
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &device(), &RawImage(vec![7]), token(), T);
         assert!(matches!(r, Ok(WriteOutcome::NeedsManualCheck(_))));
     }
 
@@ -389,7 +590,7 @@ mod tests {
         let mut t = MockTransport::default();
         let mut fake = Fake::new(CapabilityStatus::Verified, CapabilityStatus::Verified);
         fake.corrupt_on_write = true;
-        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &RawImage(vec![7]), token(), T);
+        let r = Guarded::new(&mut fake).write_and_verify(&mut t, &device(), &RawImage(vec![7]), token(), T);
         assert!(matches!(r, Ok(WriteOutcome::NeedsManualCheck(_))));
     }
 }

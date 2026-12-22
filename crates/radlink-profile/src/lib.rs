@@ -65,8 +65,7 @@ impl RadioProfile {
         if self.model.trim().is_empty() {
             bad("model", "must not be empty");
         }
-        if self.compat_status >= CompatStatus::Partial && self.evidence.as_deref().map_or(true, |e| e.trim().is_empty())
-        {
+        if self.compat_status >= CompatStatus::Partial && self.evidence.as_deref().is_none_or(|e| e.trim().is_empty()) {
             bad("evidence", "required when compat_status is partial or supported");
         }
         for (field, tone) in [("rx_tone", self.rx_tone), ("tx_tone", self.tx_tone)] {
@@ -78,7 +77,7 @@ impl RadioProfile {
             }
         }
         let has_tone = self.rx_tone != Tone::None || self.tx_tone != Tone::None;
-        if has_tone && self.tone_confirmed_by.as_deref().map_or(true, |o| o.trim().is_empty()) {
+        if has_tone && self.tone_confirmed_by.as_deref().is_none_or(|o| o.trim().is_empty()) {
             bad("tone_confirmed_by", "tones need an operator confirmation");
         }
         v

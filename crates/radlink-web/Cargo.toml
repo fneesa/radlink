@@ -3,6 +3,7 @@ name = "radlink-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
 radlink-core = { workspace = true }

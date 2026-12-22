@@ -93,3 +93,7 @@ Not done: PostgreSQL sink (needs your approval and a dedicated database/role), l
 `POST /api/config/merge-profile` (admin, rate limited) adds a profile plus operator-supplied id and audio selectors to the running configuration and returns the validated candidate TOML. It is a dry run (`applied: false`): save the text as the config file and restart.
 
 Not done yet: Programming does not export profiles (no radio read/write exists).
+
+## Audit follow-up (2026-12-22)
+
+The sections above describe the state on 2026-12-07. Changes since then (persistent audit format, rate limits, readiness, capture streams, token file, network binding) are in [AUDIT-2026-12-22](AUDIT-2026-12-22.md) and [SECURITY](SECURITY.md).
