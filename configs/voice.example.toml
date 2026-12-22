@@ -1,0 +1,17 @@
+# Example for `radlink-voice`, the server for the RADLINK app. See docs/voice/INSTALL.md.
+# It contains no secrets; they are in the files named here.
+
+name = "RADLINK"                                  # shown in the app
+public_url = "https://voice.example.org"          # where the app connects; must be https
+state_file = "/var/lib/radlink-voice/state.json"  # devices and groups, written by the server
+audit_file = "/var/lib/radlink-voice/audit.jsonl"
+tokens_file = "/etc/radlink-voice/tokens"         # <admin|operator> <name> <hash from `radlink-voice --hash-token`>
+floor_limit_secs = 60                             # longest transmission, 10 to 300
+
+[livekit]
+api_url = "http://127.0.0.1:7880"                 # LiveKit as this server reaches it
+public_url = "wss://live.example.org"             # LiveKit as the app reaches it
+keys_file = "/etc/radlink-voice/livekit-keys"     # one line: <key>: <secret>
+
+[network]
+remote_access = "disabled"                        # "behind_tls_proxy" allows a non-local --addr
