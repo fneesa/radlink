@@ -89,7 +89,7 @@ flowchart LR
 
 **Adding a device:** the administrator enters a name and groups and gets a QR code and the same as an 8-character code. It works once and for 15 minutes; five wrong codes from an address block it for 15 minutes. The app exchanges it for its own token, kept in the Android Keystore.
 
-**Removing a device:** the token stops working, its control connection is closed, it is removed from the LiveKit room, and a floor it holds is released. LiveKit access that was already issued stays valid for a few minutes, so the server checks who is in a room and removes the device again if it comes back.
+**Removing a device:** the token stops working, its control connection is closed, it is removed from the LiveKit room, and a floor it holds is released. LiveKit is told to refuse access that was issued before, and the server also checks who is in a room and removes a device that does not belong there.
 
 ## Floor control
 
@@ -109,12 +109,12 @@ One floor per group. The server decides; the app only asks.
 
 ### Control messages
 
-JSON over `wss://<server>/v1/connect`, authenticated with the device token. Every message carries a protocol version; an unknown message is ignored, an unsupported version is refused with a text that asks for an update.
+JSON over `wss://<server>/v1/connect`, authenticated with the device token. The app names its protocol version when it connects (`?v=1`); an unsupported version is refused with a text that asks for an update. An unknown message is ignored.
 
 | App → server | Server → app |
 |---|---|
-| `select {group}` | `welcome {device, groups, livekit_url}` |
-| `floor_request {id}` | `access {group, token}` |
+| `select {group}` | `welcome {device, groups}` |
+| `floor_request {id}` | `access {group, url, token}` |
 | `floor_renew {id}` | `granted {id, limit_secs}` · `denied {id, reason}` |
 | `floor_release {id}` | `floor {group, holder, since}` · `revoked {id, reason}` |
 | | `members {group, online}` · `removed` |
