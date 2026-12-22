@@ -15,7 +15,7 @@ text{font-family:ui-sans-serif,system-ui,'Segoe UI',Helvetica,Arial,sans-serif}
 </style>
 <rect width="1200" height="320" rx="18" fill="url(#bg)"/><rect width="1200" height="320" rx="18" fill="url(#g)"/>
 <circle class="r" cx="980" cy="160" r="135"/><circle class="r r2" cx="980" cy="160" r="135"/><circle class="r r3" cx="980" cy="160" r="135"/>
-<path class="w" d="M700 160H930" stroke="url(#t)" stroke-width="2.5" fill="none"/>
+<path class="w" d="M700 160H930" stroke="#5ab8f5" stroke-width="2.5" fill="none"/>
 <circle cx="700" cy="160" r="6" fill="#5aa9ff"/>
 <path d="M980 150v78M958 228h44M980 150l-22 78M980 150l22 78" stroke="#dcecff" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="980" cy="146" r="9" fill="#5ef2d6"/>
 <text x="64" y="150" font-size="92" font-weight="800" letter-spacing="6" fill="url(#t)">RADLINK</text>
