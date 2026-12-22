@@ -860,7 +860,7 @@ mod tests {
             let (lead, rest) = (ms(t.0, loud[0]), ms(*loud.last().unwrap(), t.1));
             eprintln!("transmission: {lead} ms lead, {} packets, {rest} ms after the last", loud.len());
             // About 200 ms each, more on a busy computer. The silence that the media server adds
-            // would make 490 ms at the end.
+            // would make half a second or more at the end.
             assert!((180..=500).contains(&lead), "{lead} ms from the PTT to the sound");
             assert!(rest <= 400, "{rest} ms of silence at the end");
             assert!(loud.len() >= 47, "{} of 50 packets", loud.len());
