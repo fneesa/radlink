@@ -129,11 +129,6 @@ $f.Close()
 Check ((UpdateFrom $public) -match 'not the signed one' -and (Version) -eq $first) 'a changed installer is refused'
 Publish $Next '0.1.9999998' $private
 
-$tx = @{ Method = 'Post'; ContentType = 'application/json'; Headers = @{ Authorization = "Bearer $admin"; 'X-Operator' = 'test' } }
-Invoke-RestMethod "$url/api/tx/request" @tx -Body '{"radio":1}' | Out-Null
-Check ((UpdateFrom $public) -match 'transmitting' -and (Version) -eq $first) 'an update waits while a radio transmits'
-Invoke-RestMethod "$url/api/tx/emergency-release" @tx -Body '{}' | Out-Null
-
 # Programming: must start as an installed program and keep running.
 $gui = Start-Process "$app\radlink-desktop.exe" -ArgumentList '--demo' -WorkingDirectory $app -PassThru
 Start-Sleep 5

@@ -136,6 +136,14 @@ pub fn newer(agent: &Agent, feed: &str, public: &str, installed: Version) -> Res
     Ok(Some(verify(&text, public)?).filter(|r| r.version() > installed))
 }
 
+/// Whether the gateway at this address says that a radio transmits. No answer means no.
+pub fn transmitting(agent: &Agent, gateway: &str) -> bool {
+    let request = agent.get(format!("{gateway}/readyz")).config().http_status_as_error(false);
+    let answer = request.timeout_global(Some(Duration::from_secs(5))).build().call();
+    let text = answer.ok().and_then(|mut r| r.body_mut().read_to_string().ok()).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v["transmitting"] == true)
+}
+
 /// Downloads the installer. The file exists afterwards only if it is exactly the signed one.
 pub fn download(agent: &Agent, feed: &str, r: &Release, to: &Path) -> Res<()> {
     let result = (|| {
@@ -202,6 +210,28 @@ mod tests {
 
     fn v(s: &str) -> Version {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_transmitting_gateway_is_noticed_even_if_it_is_not_ready() {
+        let gateway = |status: &'static str, body: &'static str| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let mut s = l.accept().unwrap().0;
+                let request: Vec<String> =
+                    BufReader::new(&s).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+                assert!(request[0].starts_with("GET /readyz "));
+                write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    .unwrap();
+            });
+            transmitting(&agent(), &url)
+        };
+        assert!(gateway("200 OK", r#"{"ready":true,"transmitting":true}"#));
+        assert!(gateway("503 Service Unavailable", r#"{"ready":false,"transmitting":true}"#));
+        assert!(!gateway("200 OK", r#"{"ready":true,"transmitting":false}"#));
+        assert!(!gateway("200 OK", "something else"));
+        assert!(!transmitting(&agent(), "http://127.0.0.1:9"));
     }
 
     #[test]

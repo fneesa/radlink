@@ -146,11 +146,7 @@ fn busy(f: &Folders, agent: &ureq::Agent) -> Option<String> {
         }
     }
     // Only the default address is asked. Elsewhere the service still releases PTT when it stops.
-    let request = agent.get("http://127.0.0.1:8100/readyz").config().http_status_as_error(false);
-    let answer = request.timeout_global(Some(Duration::from_secs(5))).build().call();
-    let text = answer.ok()?.body_mut().read_to_string().ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    (v["transmitting"] == true).then(|| "a radio is transmitting".into())
+    feed::transmitting(agent, "http://127.0.0.1:8100").then(|| "a radio is transmitting".into())
 }
 
 pub fn update(feed: &str, key: &str) -> Res<()> {
