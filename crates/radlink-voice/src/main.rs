@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 mod config;
+mod hub;
 mod registry;
 
 fn main() {}
