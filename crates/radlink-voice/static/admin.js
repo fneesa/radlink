@@ -25,7 +25,7 @@ async function change(method, path, body, done) {
   return r;
 }
 
-let shown = '';
+let shown = '', gateways = [];
 async function refresh() {
   if (!$('token').value) { $('auth').textContent = 'enter a token'; return; }
   const r = await api('GET', '/api/state');
@@ -62,6 +62,7 @@ function draw(s) {
   $('wgroup').replaceChildren(...s.groups.map((g) => { const o = el('option', g.name); o.value = g.id; return o; }));
   if (s.groups.some((g) => g.id === start)) $('wgroup').value = start;
   $('wadd').disabled = !s.groups.length;
+  gateways = s.devices.map((d) => d.gateway).filter(Boolean);
   $('devices').replaceChildren(...s.devices.map((d) => {
     const tr = el('tr'), group = s.groups.find((g) => g.id === d.group);
     const state = d.online ? 'online' + (group ? ' in ' + group.name : '') : !d.joined ? 'has not joined yet' : d.seen_secs_ago === null ? 'offline' : 'offline, seen ' + ago(d.seen_secs_ago);
@@ -118,7 +119,12 @@ $('copy').onclick = async () => {
   // Browsers offer the clipboard only over HTTPS and on this computer. The link is selected anyway.
   try { await navigator.clipboard.writeText($('link').value); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Press Ctrl+C'; }
 };
-$('wadd').onclick = async () => { if ((await gateway($('wname').value, $('wgroup').value)).ok) $('wname').value = ''; };
+$('wadd').onclick = async () => {
+  const name = $('wname').value.trim(), known = gateways.find((g) => g.toLowerCase() === name.toLowerCase());
+  // The code would move the radios of that gateway to whoever uses it.
+  if (known && !confirm('There is a gateway ' + known + ' already. Is it the same one, joining again? Another gateway needs another name, or the radios of ' + known + ' are disconnected.')) return;
+  if ((await gateway(name, $('wgroup').value)).ok) $('wname').value = '';
+};
 $('gadd').onclick = async () => { if ((await change('POST', '/api/groups', { name: $('gname').value }, 'The group was added.')).ok) $('gname').value = ''; };
 $('dadd').onclick = async () => {
   // A new device starts in all groups if there is only one.

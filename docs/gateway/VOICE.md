@@ -13,7 +13,7 @@ A conventional radio on a gateway can be a member of a voice group, together wit
 ## Set up
 
 1. Set up the sound once on the gateway's computer, if you have not yet: `radlink-gateway --setup-audio`, see [Sound cards](INSTALL.md#sound-cards). Then restart the gateway.
-2. On the admin page of the voice server, enter a name for the gateway, for example "Site 1", choose the group its radios start in, and choose **Connect a gateway**. Copy the link. It works once, for 15 minutes.
+2. On the admin page of the voice server, enter a name for the gateway, for example "Site 1", choose the group its radios start in, and choose **Connect a gateway**. Copy the link. It works once, for 15 minutes. Each gateway needs a name of its own.
 3. On the dashboard of the gateway, log in as an administrator, paste the link under **Voice group**, and choose **Join**. Check the address in the question: from then on, everything the radios receive goes there.
 
 All radios of the gateway are members now, "Site 1 Radio VHF" and so on. They connect by themselves after every start. The dashboard shows the group, who is speaking, and the last problem.
