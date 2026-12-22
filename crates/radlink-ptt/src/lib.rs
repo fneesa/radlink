@@ -1,8 +1,7 @@
 //! Gateway PTT control: per-radio state, watchdog, inter-radio interlock, fail-safe, audit.
 //!
-//! Logic and the `PttLine` interface only. The hardware implementation (GPIO/serial/HID) does not exist yet
-//! because the FC10 PRO PTT method is unverified (see docs/gateway/HARDWARE-VERIFICATION.md).
-//! All tests use `MockPtt` (synthetic, not hardware evidence).
+//! The only hardware is [`serial`]; no radio has been tested with it yet
+//! (see docs/gateway/HARDWARE-VERIFICATION.md). The tests are synthetic, not hardware evidence.
 //!
 //! Safety rules enforced here:
 //! - PTT is released when the controller is created (startup) and on `Drop`/`shutdown`;
@@ -12,6 +11,8 @@
 //!   `RfVerification` (written RF verification evidence).
 
 use std::time::{Duration, Instant};
+
+pub mod serial;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RadioId(pub u8);
@@ -34,6 +35,10 @@ pub trait PttLine: Send {
     fn set(&mut self, on: bool) -> Result<(), PttError>;
     /// Every implementation must state explicitly what it is; there is no default.
     fn backend(&self) -> Backend;
+    /// Why the last call failed, for people.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<T: PttLine + ?Sized> PttLine for Box<T> {
@@ -42,6 +47,9 @@ impl<T: PttLine + ?Sized> PttLine for Box<T> {
     }
     fn backend(&self) -> Backend {
         (**self).backend()
+    }
+    fn problem(&self) -> Option<String> {
+        (**self).problem()
     }
 }
 
@@ -254,6 +262,10 @@ impl<L: PttLine> Fleet<L> {
         self.radios.iter().find(|r| r.id == id).map(|r| r.line.backend())
     }
 
+    pub fn problem(&self, id: RadioId) -> Option<String> {
+        self.radios.iter().find(|r| r.id == id).and_then(|r| r.line.problem())
+    }
+
     /// Drops the oldest audit entries so at most `keep` remain. Returns how many were dropped.
     /// The caller must persist entries first if they matter.
     pub fn trim_audit(&mut self, keep: usize) -> usize {
@@ -334,6 +346,25 @@ impl<L: PttLine> Fleet<L> {
         }
         for id in confirmed {
             self.log(id, now, AuditEvent::Released(ReleaseReason::Fault));
+        }
+    }
+
+    /// Writes the wanted state again, to find lines that were lost without anybody using them.
+    /// Call it about once a second.
+    pub fn check(&mut self, now: Instant) {
+        let mut lost = Vec::new();
+        for r in &mut self.radios {
+            let wanted = match r.state {
+                PttState::Idle => false,
+                PttState::Tx { .. } => true,
+                PttState::Fault(_) | PttState::Disconnected => continue,
+            };
+            if r.line.set(wanted).is_err() {
+                lost.push(r.id);
+            }
+        }
+        for id in lost {
+            self.on_disconnect(id, now);
         }
     }
 
