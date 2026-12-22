@@ -212,6 +212,10 @@ class AppTest {
         if (Build.VERSION.SDK_INT >= 33) test.uiAutomation.grantRuntimePermission(context.packageName, POST_NOTIFICATIONS)
         device.wakeUp()
         shell("wm dismiss-keyguard")
+        // On a busy computer an app of the emulator itself may hang, and the question about it would
+        // take the focus away from every screen here.
+        shell("settings put global hide_error_dialogs 1")
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
     }
 
     @After
@@ -348,6 +352,40 @@ class AppTest {
     }
 
     @Test
+    fun a_new_connection_goes_on_playing_the_speaker() {
+        val id = ready("Post 3")
+        val other = Peer("Dewi")
+        speech(other)
+        onMain { other.talk.press() }
+        waitFor("the holder") { state() == State.Listening("Dewi") && other.talk.state == State.Speaking }
+        val before = loudness()
+        // Without this the permission of the speaker ends after three seconds.
+        fun renew() = onMain { other.talk.everySecond() }
+        renew()
+        // Another permission needs another connection.
+        api("PUT", "/api/groups/$group/members/$id", JSONObject().put("may_speak", false))
+        waitFor("the permission") { !RadioService.current!!.talk.groups.first().maySpeak }
+        repeat(4) {
+            renew()
+            Thread.sleep(1000)
+        }
+        renew()
+        val after = loudness()
+        println("RADLINK heard $before, over the new connection $after")
+        assertEquals(State.Listening("Dewi"), onMain { state() })
+        assertTrue("heard $before, then $after", before > 300 && after > 300)
+    }
+
+    /** WebRTC would report changes of the network to connections that have just ended, and crash. */
+    @Test
+    fun webrtc_does_not_watch_the_network() {
+        ready("Post 3")
+        val monitor = Class.forName("livekit.org.webrtc.NetworkMonitor")
+        val count = monitor.getDeclaredMethod("getNumObservers").apply { isAccessible = true }
+        assertEquals(0, count.invoke(monitor.getMethod("getInstance").invoke(null)))
+    }
+
+    @Test
     fun a_lost_network_stops_speaking_and_comes_back_by_itself() {
         ready("Post 3")
         onMain { RadioService.current!!.ptt.set(Ptt.SCREEN, true) }
@@ -362,6 +400,19 @@ class AppTest {
         shell("svc data enable")
         waitFor("connection", 60) { state() == State.Idle }
         assertEquals("a button held all the time does not speak", 0, recording())
+    }
+
+    @Test
+    fun the_connection_moves_from_wifi_to_mobile_data_and_back() {
+        ready("Post 3")
+        for (wifi in listOf("disable", "enable")) {
+            val t = SystemClock.uptimeMillis()
+            shell("svc wifi $wifi")
+            waitFor("change of the network") { state() != State.Idle }
+            // A device that may speak is only connected once its own voice passes.
+            waitFor("connection", 30) { state() == State.Idle }
+            println("RADLINK network after wifi $wifi: ${SystemClock.uptimeMillis() - t} ms")
+        }
     }
 
     @Test

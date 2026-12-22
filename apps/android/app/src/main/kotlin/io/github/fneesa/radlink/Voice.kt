@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.PeerConnectionFactory
 import livekit.org.webrtc.audio.JavaAudioDeviceModule
 import okhttp3.OkHttpClient
 
@@ -156,6 +157,10 @@ class Voice(
             RoomOptions(audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 24_000)),
             LiveKitOverrides(
                 okHttpClient = http,
+                // WebRTC has one monitor for the whole app, which reports changes of the network even to
+                // connections that are just being closed, and then crashes. LiveKit watches the
+                // network by itself, and WebRTC still looks for new addresses every two seconds.
+                peerConnectionFactoryOptions = PeerConnectionFactory.Options().apply { disableNetworkMonitor = true },
                 audioOptions = AudioOptions(
                     audioOutputType = AudioType.MediaAudioType(),
                     audioHandler = NoAudioHandler(),
@@ -286,7 +291,10 @@ class Voice(
             if (!passes(room, patience)) return false
             silence(l)
         }
+        // A new connection is mute, and [hear] is not called again for somebody who still speaks.
+        val now = heard
         withContext(slowly) { volumes() }
+        if (now != null && now == heard) l.sound.setSpeakerMute(false)
         return true
     }
 
