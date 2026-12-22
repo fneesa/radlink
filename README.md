@@ -1,93 +1,175 @@
 <div align="center">
 
-# 📡 RADLINK
+![RADLINK](docs/images/banner.svg)
 
-**Passive programming-cable detection and a safe VHF/UHF audio–PTT gateway — one Rust workspace.**
+**Know what is plugged in. Bridge two radios. Never transmit by accident.**
 
 [![Build](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml/badge.svg)](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-5aa9ff)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue)
-![Status](https://img.shields.io/badge/status-pre--hardware%20(simulation%20only)-yellow)
-![Tests](https://img.shields.io/badge/tests-208%20passing-brightgreen)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-5ef2d6)
+![Status](https://img.shields.io/badge/status-pre--hardware%20%C2%B7%20simulation%20only-yellow)
 
-[Overview](#-overview) · [Quick start](#-quick-start) · [Architecture](#-architecture) · [Safety](#-safety-by-design) · [Status](#-honest-status) · [Docs](#-documentation)
+[Overview](#-overview) · [Features](#-features) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [API](#-gateway-api) · [Architecture](#-architecture) · [Safety](#%EF%B8%8F-safety-by-design) · [Status](#-honest-status) · [Roadmap](#%EF%B8%8F-roadmap)
 
 </div>
 
----
+> [!IMPORTANT]
+> RADLINK is **not ready for on-air use**. The gateway has no physical PTT adapter, and no real radio, cable or USB soundcard has been tested yet. Everything it "transmits" is simulated.
 
-## ✨ Overview
+## 📡 Overview
 
-RADLINK has two product lines that share one workspace and one flow:
-**configure a radio in Programming → get a radio profile → use it in Gateway.**
+RADLINK is one Rust workspace with two products for VHF/UHF radio operators:
 
 | | 🔌 Programming | 🎙️ Gateway |
 |---|---|---|
-| **What it does** | Passively detects USB programming cables, reports honest per-stage status, later configures HT radios | Bridges audio and PTT between radios (e.g. VHF ↔ UHF) on a base station |
-| **Interface** | Windows desktop app (GPUI) + web UI | Web dashboard + REST API (Axum) |
-| **Platforms** | Windows, Linux (web) | Linux, Windows |
-| **Key ideas** | Never writes to a device during detection · compatibility only from test evidence | Interlock · watchdog · PTT off at startup · audit log |
+| **Purpose** | Detect USB programming cables passively and report honestly what is known; later, configure handheld radios | Bridge audio and PTT between radios, for example VHF ↔ UHF at a base station |
+| **Interface** | Windows desktop app (GPUI) and web UI | Web dashboard and REST API |
+| **Platforms** | Windows · Linux (web) | Linux · Windows |
 
-> RADLINK is **not** a PBX, SIP or VoIP product.
+They share one flow: **configure a radio in Programming → export a radio profile → load it into the Gateway.** Profile export from Programming is not built yet; the Gateway can already check and merge a profile.
+
+RADLINK is not a PBX, SIP or VoIP product.
 
 <div align="center">
 
-![Programming web UI (demo mode)](docs/images/programming-web.png)
+![Gateway dashboard](docs/images/gateway-dashboard.png)
 
-*Programming web UI in demo mode with a simulated CH340 cable. The status honestly says the cable is only "possibly" detected and the radio step is not available yet.*
+*The gateway in simulation. "Radio VHF" listens to a virtual sound device that plays an 88.5 Hz tone; "Radio UHF" has no device, so the gateway reports that it is not ready.*
 
-![Gateway dashboard (simulated backend)](docs/images/gateway-dashboard.png)
+</div>
 
-*Gateway dashboard running against the simulated backend. Audio shows "missing" because the example config uses placeholder soundcard selectors, so TX stays denied.*
+## ✨ Features
+
+**Gateway**
+
+- **PTT control** with an exclusive interlock, a time limit per radio, emergency release, and retries for a release that was not confirmed
+- **Live audio capture** with levels, clipping, silence, latency, overruns and automatic reconnect
+- **AutoTone**: finds CTCSS and DCS tones in received audio, then waits for an operator to confirm them
+- **Health per subsystem**: PTT, audio, audit and watchdog are reported separately
+- **Audit log** that is rotated, hash-chained and verifiable, with a redacted export and an incident list
+- **Access control** with named credentials that can be revoked without a restart
+
+**Programming**
+
+- **Passive USB detection** that never writes to a device
+- **Compatibility database** in which every claim needs test evidence
+- **Guarded protocol framework**: a write needs a verified backup of the same device and is read back afterwards
+
+<div align="center">
+
+![Programming web UI in demo mode](docs/images/programming-web.png)
+
+*Programming web UI with a simulated CH340 cable. The chip alone does not identify the cable, so it is only "possibly" detected.*
 
 </div>
 
 ## 🚀 Quick start
 
+You need a stable [Rust toolchain](https://rustup.rs). On Debian or Ubuntu also run `sudo apt install libasound2-dev pkg-config`.
+
+**Gateway** (simulated) → <http://127.0.0.1:8100>
+
 ```bash
-# Run all tests (the desktop crate is Windows-only)
-cargo test --workspace --exclude radlink-desktop
-
-# Programming — web UI in demo mode → http://127.0.0.1:8090
-cargo run -p radlink-web -- --demo
-
-# Gateway — simulated backend, no real radio → http://127.0.0.1:8100
-RADLINK_ADMIN_TOKEN=change-me-0123456789 \
-RADLINK_OPERATOR_TOKEN=change-me-too-0123456789 \
-  cargo run -p radlink-gateway -- --config configs/gateway.example.toml
+export RADLINK_ADMIN_TOKEN=$(openssl rand -hex 32)
+export RADLINK_OPERATOR_TOKEN=$(openssl rand -hex 32)
+echo "$RADLINK_OPERATOR_TOKEN"      # paste this into the dashboard
+cargo run -p radlink-gateway -- --config configs/gateway.example.toml
 ```
 
-- Tokens come **only** from environment variables and must be at least 16 characters.
-- Copy [`configs/gateway.example.toml`](configs/gateway.example.toml) and adjust it; the example is deliberately conservative.
-- Unknown keys in the configuration are errors, so a typo cannot silently fall back to a default.
-- `--addr` accepts only local addresses unless `[network] remote_access = "behind_tls_proxy"` is set. The gateway has no TLS itself.
-- For named, revocable credentials use `[auth] tokens_file`; `radlink-gateway --hash-token` makes the entries.
-- `radlink-gateway --verify-audit audit/gateway-audit.jsonl` checks the audit log's hash chain.
-- Linux audio needs `libasound2-dev` and `pkg-config`.
-- **Windows `.exe`** (desktop, web, gateway)**:** download from the *Actions → Build → Artifacts* page (`radlink-windows`, includes `SHA256SUMS.txt`). Tagged `v*` releases publish them as pre-releases.
+TX stays refused until the soundcard selectors in the configuration match real devices.
+
+**Programming web UI** (demo) → <http://127.0.0.1:8090>
+
+```bash
+cargo run -p radlink-web -- --demo
+```
+
+**Prebuilt files** are attached to each run on the [Actions](https://github.com/fneesa/radlink/actions/workflows/windows-build.yml) page: `radlink-windows` (desktop, web, gateway) and `radlink-linux` (web, gateway, systemd service). To run the gateway as a Linux service, see [Operations](docs/gateway/OPERATIONS.md).
+
+## ⚙️ Configuration
+
+Copy [`configs/gateway.example.toml`](configs/gateway.example.toml). The defaults are conservative, and an unknown key is an error, so a typo cannot silently become a default.
+
+```toml
+gateway_id   = "gateway-01"
+antenna_mode = "dual_external"
+bridge_mode  = "monitor_only"      # or "simulated_bridge"
+
+[audio]
+capture = true                     # needed for levels and AutoTone
+
+[[radios]]
+id = 1
+name = "Radio VHF"
+band = "vhf"
+model = "SCOM FC10 PRO"
+max_tx_secs = 60
+audio_in  = { name_contains = "VHF-CARD" }
+audio_out = { name_contains = "VHF-CARD" }
+tones     = { ctcss = true, dcs = true }   # only what you know the radio supports
+```
+
+This is an excerpt; `[interlock]` and `[auth]` are also required.
+
+| Command-line option | Effect |
+|---|---|
+| `--config <file>` | Configuration file (default `configs/gateway.toml`) |
+| `--addr <ip:port>` | Listen address (default `127.0.0.1:8100`). Non-local addresses need `remote_access = "behind_tls_proxy"` |
+| `--audit-file <file>` | Audit log (default `audit/gateway-audit.jsonl`) |
+| `--verify-audit <file>` | Check an audit log and exit |
+| `--hash-token` | Turn a token from standard input into a token file entry |
+
+## 🔗 Gateway API
+
+Send `Authorization: Bearer <token>`. With the shared tokens, commands also need an `X-Operator` name.
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `GET /healthz` · `GET /readyz` | none | Process alive · ready, per subsystem |
+| `GET /api/status` | operator | Radios, audio, health |
+| `GET /api/audio/devices` | operator | Sound devices and how the selectors match |
+| `GET /api/audit` · `GET /api/incidents` | operator | Recent events · problems only |
+| `POST /api/tx/request` · `/release` · `/emergency-release` | operator | PTT |
+| `GET /api/tone` · `POST /api/tone/detect` · `/select` · `/confirm` | operator | AutoTone |
+| `POST /api/sim/rx` | operator | Simulate a received signal |
+| `POST /api/tx/clear-fault` | admin | Return a checked radio to service |
+| `GET /api/audit/export` | admin | Export with operator names replaced |
+| `GET /api/config` · `POST /api/config/validate` · `/merge-profile` | admin | Read, check and merge; never applied while running |
+
+```bash
+curl -s http://127.0.0.1:8100/api/tone/detect \
+  -H "Authorization: Bearer $RADLINK_OPERATOR_TOKEN" -H "X-Operator: dewi" \
+  -H "Content-Type: application/json" -d '{"radio": 1}'
+```
 
 ## 🧱 Architecture
 
 ```mermaid
 flowchart LR
   subgraph Programming
-    M[monitor<br/>USB polling] --> C[core service]
+    M[monitor<br/>USB polling] --> C[core]
     K[compat<br/>evidence DB] --> C
     C --> W[web UI]
-    C --> D[desktop GPUI]
-    A[adapters<br/>guarded protocols] -.future.-> C
-    T[tone<br/>CTCSS / DCS]
+    C --> D[desktop]
+    A[adapters<br/>guarded protocols] -.planned.-> C
   end
   subgraph Gateway
-    G[gateway<br/>Axum API + dashboard] --> P[ptt<br/>interlock + watchdog]
+    G[gateway<br/>API + dashboard] --> P[ptt<br/>interlock + watchdog]
     G --> B[bridge<br/>anti-loop rules]
-    G --> AU[audio<br/>devices + monitor]
-    G --> CF[config<br/>validation]
-    G --> AL[(audit JSONL)]
+    AU[audio<br/>capture streams] --> T[tone<br/>CTCSS / DCS]
+    AU --> G
+    T --> G
+    CF[config<br/>validation] --> G
+    G --> AL[(audit log)]
   end
-  C -. radio profile .-> CF
-  T --> G
+  C -. radio profile, planned .-> CF
 ```
+
+Audio capture and the PTT watchdog run apart from HTTP requests, so a slow request cannot hold up a release.
+
+<details>
+<summary><b>All crates</b></summary>
 
 | Crate | Purpose |
 |---|---|
@@ -96,54 +178,78 @@ flowchart LR
 | `radlink-compat` | Compatibility database; claims need test evidence |
 | `radlink-diag` | Append-only journal, serial masking, redacted export |
 | `radlink-core` | Combines monitor, database and journal for all UIs |
-| `radlink-web` / `radlink-desktop` | Web UI (Tokio/Axum) and Windows desktop (GPUI) |
-| `radlink-adapters` | Budget-limited probing, capability gates, write+verify |
-| `radlink-tone` | CTCSS/DCS tables, detection from audio, detected→mapped→applied |
-| `radlink-ptt` | PTT state, interlock, watchdog, fail-safe, audit |
-| `radlink-bridge` | Monitor-only / simulated bridge with anti-loop |
-| `radlink-config` | TOML gateway configuration with strict validation |
-| `radlink-profile` | Radio profile: the Programming → Gateway hand-off (no PTT wiring) |
-| `radlink-audio` | Device enumeration, capture/playback streams, level analysis, device-loss tracking |
-| `radlink-gateway` | Server, auth, dashboard, durable audit |
+| `radlink-web` · `radlink-desktop` | Web UI (Axum) · Windows desktop (GPUI) |
+| `radlink-adapters` | Limited probing, capability gates, verified backup and write |
+| `radlink-tone` | CTCSS/DCS tables, detection, detected → mapped → applied |
+| `radlink-ptt` | PTT state, interlock, watchdog, fail-safe |
+| `radlink-bridge` | Bridge rules with anti-loop |
+| `radlink-config` · `radlink-profile` | Gateway configuration · radio profile |
+| `radlink-audio` | Devices, capture and playback streams, level analysis |
+| `radlink-gateway` | Server, access control, dashboard, audit log |
+
+</details>
 
 ## 🛡️ Safety by design
 
-- **No automatic transmit.** Detection, audits and simulations never key a radio.
-- **PTT is off at startup** and released on shutdown, on watchdog timeout, on audio-device loss and on emergency release.
-- **Conservative interlock.** Only one radio transmits at a time unless written RF-verification evidence exists.
-- **A stuck PTT blocks everyone.** If a release fails, the radio may still transmit: other radios stay locked out, the release is retried, and only an admin can clear the fault.
-- **Releasing is never rate limited** and SIGTERM/SIGINT releases PTT before anything else.
-- **Fail-safe audit.** If the audit log cannot be written, new TX is refused while releases keep working. Records are hash-chained and rotated.
-- **Never guess.** Pinouts, audio levels and protocols are not assumed; unknowns are marked `UNVERIFIED`.
-- **Private by default.** Serial numbers are masked on export; the gateway binds to `127.0.0.1`; tokens are never hard-coded.
+- **Nothing transmits by itself.** Detection, checks and AutoTone never key a radio.
+- **PTT is off at startup** and is released on shutdown, timeout, audio loss and emergency release.
+- **One radio at a time**, unless the configuration refers to written RF test evidence.
+- **A stuck PTT blocks every other radio.** The release is retried, and only an admin can clear the fault.
+- **Releasing is never rate limited.**
+- **No audit, no TX.** If the audit log cannot be written, new TX is refused; releases still work.
+- **No guessing.** Pinouts, levels and protocols stay `UNVERIFIED` until they are measured.
+
+Software cannot release PTT after a power cut or a killed process. A hardware interface must do that by itself. See [Security](docs/gateway/SECURITY.md) for the threat model.
 
 ## 🔎 Honest status
 
-Everything so far is verified by builds and **mock or synthetic tests only**. No real cable, radio or USB soundcard has been tested, so no compatibility is claimed.
+A build or a simulation is not hardware evidence, so no compatibility is claimed.
 
 | Area | State |
 |---|---|
-| USB detection, compatibility DB, journal | ✅ Implemented · tested with fake devices |
-| Web UI and Windows build in CI | ✅ Builds · desktop never run by us |
-| Protocol adapters | 🧪 Safe framework only · no real protocol |
-| Gateway PTT, interlock, bridge, audit, API | ✅ Implemented · **simulated backend only** |
-| Audio enumeration / loss handling | 🧪 Implemented · untested on real USB soundcards |
-| Audio capture streams | 🧪 Implemented, off by default · tested with synthetic data and ALSA `null` only |
-| Audio playback streams | 🧪 Library only · the gateway never opens one |
-| CTCSS / DCS detection | 🧪 Synthetic signals only (DCS word checked against a published value) |
-| Physical PTT, radio protocols, DMR | ⏳ Needs hardware and documentation |
+| USB detection, compatibility database | ✅ Built · tested with fake devices |
+| Gateway PTT, interlock, audit, access control | ✅ Built · simulated PTT only |
+| Audio capture, device loss | 🧪 Tested with virtual ALSA devices · no real soundcard |
+| AutoTone (CTCSS/DCS) | 🧪 Tested with generated signals · no radio audio |
+| Audio playback | 🧪 Library only · the gateway never opens it |
+| Windows desktop app | 🧪 Built in CI · never run by us |
+| Linux service package | 🧪 Built · not installed on a production machine yet |
+| Radio protocols, physical PTT | ⏳ Need hardware and documentation |
 
-Compatibility labels used across the project: `SUPPORTED` · `PARTIAL` · `EXPERIMENTAL` · `UNVERIFIED` · `UNSUPPORTED`.
+## 🗺️ Roadmap
+
+- [x] PTT safety, access control, audit log, CI checks
+- [x] Audio capture engine and AutoTone from live audio (software)
+- [ ] First USB soundcard test record
+- [ ] Physical PTT adapter for the SCOM FC10 PRO
+- [ ] Audio playback to a radio
+- [ ] Profile export from Programming, first real radio protocol
+- [ ] Windows installer and service
+- [ ] Several gateways under one central API with PostgreSQL
+
+Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.
 
 ## 📚 Documentation
 
-- [Documentation index](docs/README.md)
-- Gateway: [decisions](docs/gateway/DECISIONS.md) · [security](docs/gateway/SECURITY.md) · [audit follow-up](docs/gateway/AUDIT-2026-12-22.md) · [hardware verification](docs/gateway/HARDWARE-VERIFICATION.md)
-- Programming: [PRD summary](docs/programming/00-prd-summary.md) · [architecture](docs/programming/01-architecture-and-detection-flow.md) · [test plan](docs/programming/04-test-plan.md) · [risks](docs/programming/05-risks-and-decisions.md)
+| Gateway | Programming |
+|---|---|
+| [Operations](docs/gateway/OPERATIONS.md) | [Product summary](docs/programming/00-prd-summary.md) |
+| [Security](docs/gateway/SECURITY.md) | [Architecture and detection](docs/programming/01-architecture-and-detection-flow.md) |
+| [Decisions](docs/gateway/DECISIONS.md) | [Test plan](docs/programming/04-test-plan.md) |
+| [Technical audit](docs/gateway/AUDIT-2026-12-22.md) | [Risks and decisions](docs/programming/05-risks-and-decisions.md) |
 
 ## 🤝 Contributing
 
-The repository and application are **English only** (code, UI, docs, commit messages). Before opening a change run `cargo fmt --all --check`, `cargo clippy --workspace --exclude radlink-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude radlink-desktop` and `cargo deny --exclude radlink-desktop check`; CI enforces all four. 
+Code, UI, docs and commit messages are in English. CI runs these checks on every pull request:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --exclude radlink-desktop --all-targets -- -D warnings
+cargo test --workspace --exclude radlink-desktop
+cargo deny --exclude radlink-desktop check
+```
+
+The desktop crate targets Windows and is built there by CI.
 
 ## 📄 License
 
