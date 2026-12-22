@@ -352,19 +352,25 @@ impl<L: PttLine> Fleet<L> {
     /// Writes the wanted state again, to find lines that were lost without anybody using them.
     /// Call it about once a second.
     pub fn check(&mut self, now: Instant) {
-        let mut lost = Vec::new();
+        let (mut lost, mut idle) = (Vec::new(), Vec::new());
         for r in &mut self.radios {
-            let wanted = match r.state {
-                PttState::Idle => false,
-                PttState::Tx { .. } => true,
-                PttState::Fault(_) | PttState::Disconnected => continue,
-            };
-            if r.line.set(wanted).is_err() {
-                lost.push(r.id);
+            match r.state {
+                PttState::Tx { .. } if r.line.set(true).is_err() => lost.push(r.id),
+                // It was not keyed, so this is not a stuck PTT.
+                PttState::Idle => {
+                    if let Err(e) = r.line.set(false) {
+                        r.state = PttState::Disconnected;
+                        idle.push((r.id, format!("the PTT line was lost: {e:?}")));
+                    }
+                }
+                _ => {}
             }
         }
         for id in lost {
             self.on_disconnect(id, now);
+        }
+        for (id, why) in idle {
+            self.log(id, now, AuditEvent::Fault(why));
         }
     }
 
@@ -501,6 +507,21 @@ mod tests {
         let t = Instant::now();
         f.request_tx(VHF, t, &auth()).unwrap();
         f.request_tx(UHF, t, &auth()).unwrap();
+    }
+
+    #[test]
+    fn an_idle_radio_whose_line_fails_is_out_of_use_but_locks_nobody() {
+        let (mut f, a, _b) = fleet();
+        let t = Instant::now();
+        a.fail_with(Some(PttError::Io("no answer".into())));
+        f.check(t);
+        assert_eq!(f.state(VHF), Some(&PttState::Disconnected), "it was not keyed, so it is not a fault");
+        f.request_tx(UHF, t, &auth()).unwrap();
+        let faults = f.audit().iter().filter(|e| matches!(e.event, AuditEvent::Fault(_))).count();
+        f.check(t);
+        assert_eq!((faults, f.audit().len()), (1, 2), "told once");
+        a.fail_with(None);
+        assert!(f.reconnect(VHF, t));
     }
 
     #[test]

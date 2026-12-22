@@ -1,14 +1,15 @@
 //! RADLINK gateway server (Axum + Tokio).
 //!
-//! IMPORTANT: there is no physical PTT adapter yet. [`ptt_line`] only ever returns a mock and
-//! everything is labelled as a simulation. There is no RF transmission. The server refuses to start
-//! for `controlled_bridge` or a physical PTT method.
+//! IMPORTANT: a radio transmits only if its PTT is configured as a physical one. Every other radio is
+//! simulated and labelled as such. Everything that keys a radio goes through [`Core::tx_refusal`],
+//! the interlock of [`Fleet`] and the audit log.
 //!
 //! Run: RADLINK_ADMIN_TOKEN=... RADLINK_OPERATOR_TOKEN=... \
 //!   cargo run -p radlink-gateway -- --config configs/gateway.toml [--addr 127.0.0.1:8100]
 //! `--data-dir <dir>` keeps configuration, tokens and audit log together; `--init` creates them.
 //! Windows: `--install-service [--start]` and `--uninstall-service`, both as administrator.
 //! `--central` runs the overview of several gateways instead (see [`central`]).
+//! `--list-serial` and `--test-ptt <radio>` are for connecting a PTT (see [`ptt`]).
 //! `--join-voice <radio> <code>` makes a radio a member of a voice group (see [`voice`]).
 //! Tools: `--verify-audit <file>` checks an audit log, `--hash-token` hashes a token from stdin.
 
@@ -34,7 +35,10 @@ use radlink_audio::monitor::{AudioEvent, SelectionTracker, SlotState};
 use radlink_audio::shared::Hub;
 use radlink_audio::stream::{CpalBackend, RecentAudio, StreamMetrics, StreamSession, StreamState};
 use radlink_bridge::{Bridge, BridgeEvent, Mode, Rule};
-use radlink_config::{BridgeMode, CompatStatus, GatewayConfig, InterlockConfig, PttMethod, RadioConfig, RemoteAccess};
+use radlink_config::{
+    BridgeMode, CompatStatus, GatewayConfig, InterlockConfig, PttMethod, RadioConfig, RemoteAccess, SerialLine,
+};
+use radlink_ptt::serial::{Pin, SerialPtt};
 use radlink_ptt::{
     mock::MockPtt, AuditEvent, Authorization, Backend, DenyReason, Fleet, InterlockPolicy, PttController, PttLine,
     PttState, RadioId, ReleaseReason,
@@ -48,6 +52,7 @@ mod alert;
 mod archive;
 mod central;
 mod proposal;
+mod ptt;
 #[cfg(windows)]
 mod service;
 mod setup;
@@ -73,6 +78,8 @@ const STREAM_STALE: Duration = Duration::from_secs(3);
 const WATCHDOG_STALE: Duration = Duration::from_secs(3);
 /// How long the audit storage may take before it counts as failed.
 const AUDIT_TIMEOUT: Duration = Duration::from_millis(500);
+/// How often the PTT lines are looked at while nothing changes.
+const LINE_CHECK: Duration = Duration::from_secs(1);
 const AUTH_REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Open connections get this long to finish; PTT is already released before.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -175,6 +182,7 @@ struct Core {
     tones: HashMap<u8, ToneSync>,
     last_scan: Option<Instant>,
     last_tick: Instant,
+    last_line_check: Option<Instant>,
     shutting_down: bool,
     /// Newest last, bounded by `HISTORY_MAX`.
     history: VecDeque<Entry>,
@@ -202,16 +210,24 @@ fn event_text(e: &AuditEvent) -> String {
     }
 }
 
-/// Chooses the PTT backend for a radio. A physical method must fail here until an adapter exists
-/// and has been verified; it must never fall back to the mock.
+/// Chooses the PTT backend for a radio. A physical method never falls back to the mock: without its
+/// adapter the radio is `Disconnected`.
 fn ptt_line(r: &RadioConfig) -> Result<Box<dyn PttLine>, String> {
-    match r.ptt {
+    match &r.ptt {
         PttMethod::Unverified => Ok(Box::new(MockPtt::default())),
-        PttMethod::Serial { .. } | PttMethod::Gpio { .. } => {
-            Err(format!("radio {}: a physical PTT method was chosen but no physical adapter exists yet", r.id))
+        PttMethod::Serial { port, line, .. } => {
+            let pin = match line {
+                SerialLine::Rts => Pin::Rts,
+                SerialLine::Dtr => Pin::Dtr,
+            };
+            Ok(Box::new(SerialPtt::new(port, pin)))
         }
+        PttMethod::Gpio { .. } => Err(NO_GPIO.into()),
     }
 }
+
+const NO_GPIO: &str = "a PTT of the kind gpio is not supported yet, only serial";
+const NO_BRIDGE: &str = "controlled_bridge refused: the gateway does not pass sound from radio to radio yet";
 
 impl Core {
     fn from_config(cfg: &GatewayConfig) -> Result<Self, String> {
@@ -223,7 +239,7 @@ impl Core {
         mut line: impl FnMut(&RadioConfig) -> Result<Box<dyn PttLine>, String>,
     ) -> Result<Self, String> {
         if cfg.bridge_mode == BridgeMode::ControlledBridge {
-            return Err("controlled_bridge refused: no physical PTT adapter exists yet (simulation only)".into());
+            return Err(NO_BRIDGE.into());
         }
         let mut radios = Vec::new();
         for r in &cfg.radios {
@@ -259,6 +275,7 @@ impl Core {
             tones: cfg.radios.iter().map(|r| (r.id, ToneSync::new(DetectConfidence::Medium))).collect(),
             last_scan: None,
             last_tick: now,
+            last_line_check: None,
             shutting_down: false,
             history: VecDeque::new(),
             next_id: 1,
@@ -345,6 +362,15 @@ impl Core {
     fn tick(&mut self, now: Instant) {
         self.last_tick = now;
         self.fleet.tick(now);
+        if self.last_line_check.is_none_or(|t| now.saturating_duration_since(t) >= LINE_CHECK) {
+            self.last_line_check = Some(now);
+            self.fleet.check(now);
+            for radio in self.tracker.radios() {
+                if self.devices_present(radio) {
+                    self.fleet.reconnect(RadioId(radio), now);
+                }
+            }
+        }
         if self.require_audio {
             if self.last_scan.is_some_and(|t| now.saturating_duration_since(t) >= SCAN_STALE) {
                 self.observe_audio(now, &[]);
@@ -393,10 +419,14 @@ impl Core {
 
     /// Somebody in the voice group speaks. The same rules as for a person at the dashboard.
     fn voice_key(&mut self, radio: u8, speaker: &str, now: Instant) -> Result<(), String> {
+        self.key(radio, &format!("voice: {speaker}"), now)
+    }
+
+    fn key(&mut self, radio: u8, operator: &str, now: Instant) -> Result<(), String> {
         if let Some(ApiError(_, why)) = self.tx_refusal(radio, now) {
             return Err(why);
         }
-        let auth = Authorization::new(&format!("voice: {speaker}")).expect("is not empty");
+        let auth = Authorization::new(operator).ok_or("denied: no operator name")?;
         let result = self.fleet.request_tx(RadioId(radio), now, &auth);
         self.flush_audit(None);
         if result.is_ok() && !self.audit_ok {
@@ -406,7 +436,10 @@ impl Core {
         }
         result.map_err(|d| match d {
             DenyReason::Interlock(other) => format!("denied: radio {} is transmitting", other.0),
-            _ => "denied: the radio is transmitting already or not usable".into(),
+            _ => match self.fleet.problem(RadioId(radio)) {
+                Some(why) => format!("denied: {why}"),
+                None => "denied: the radio is transmitting already or not usable".into(),
+            },
         })
     }
 
@@ -544,13 +577,15 @@ impl Core {
         } else {
             ""
         };
+        let lines: String =
+            cfg.radios.iter().filter_map(|r| self.fleet.problem(RadioId(r.id))).map(|p| format!("; {p}")).collect();
         let audit = match (&self.sink, self.audit_ok) {
             (None, _) => "not stored",
             (_, true) => "stored",
             (_, false) => "cannot be written",
         };
         vec![
-            ("ptt", Check { ok: ptt == n, detail: format!("{ptt} of {n} radios usable") }),
+            ("ptt", Check { ok: ptt == n, detail: format!("{ptt} of {n} radios usable{lines}") }),
             (
                 "audio",
                 Check { ok: !self.require_audio || audio == n, detail: format!("{audio} of {n} radios {what}{hint}") },
@@ -734,6 +769,8 @@ fn status_json(app: &AppState, now: Instant) -> Value {
             json!({
                 "id": r.id, "name": r.name, "band": r.band, "model": r.model,
                 "compat_status": r.compat_status, "ptt": st,
+                "ptt_physical": core.fleet.backend(RadioId(r.id)) == Some(Backend::Hardware),
+                "ptt_problem": core.fleet.problem(RadioId(r.id)),
                 "audio": {
                     "ready": core.audio_ready(r.id, now),
                     "input": slot_text(core.tracker.state(r.id, Direction::Input)),
@@ -857,10 +894,10 @@ async fn config_export(State(app): State<AppState>, headers: HeaderMap) -> ApiRe
 fn gateway_refusals(cfg: &GatewayConfig) -> Vec<String> {
     let mut v = Vec::new();
     if cfg.bridge_mode == BridgeMode::ControlledBridge {
-        v.push("controlled_bridge refused: no physical PTT adapter exists yet (simulation only)".to_string());
+        v.push(NO_BRIDGE.to_string());
     }
-    if cfg.radios.iter().any(|r| r.ptt != PttMethod::Unverified) {
-        v.push("a physical PTT method was chosen but no physical adapter exists yet".to_string());
+    if cfg.radios.iter().any(|r| matches!(r.ptt, PttMethod::Gpio { .. })) {
+        v.push(NO_GPIO.to_string());
     }
     v
 }
@@ -951,6 +988,7 @@ async fn config_merge_profile(
     );
     if let Some(p) = &previous {
         radio.max_tx_secs = p.max_tx_secs;
+        radio.ptt = p.ptt.clone();
     }
     match old {
         Some(i) => cfg.radios[i] = radio,
@@ -1284,7 +1322,6 @@ fn build_auth(cfg: &GatewayConfig) -> Result<Auth, String> {
 }
 
 fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
-    // Any PTT method other than unverified has no real adapter yet.
     if let Some(first) = gateway_refusals(&cfg).into_iter().next() {
         return Err(first);
     }
@@ -1368,6 +1405,16 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
     }
     if args.iter().any(|a| a == "--list-audio") {
         sound::list()?;
+        return Ok(true);
+    }
+    if args.iter().any(|a| a == "--list-serial") {
+        ptt::list();
+        return Ok(true);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--test-ptt") {
+        let radio = args.get(i + 1).ok_or("--test-ptt needs the number of the radio")?;
+        let (config, audit) = paths(args);
+        ptt::test(&config, &audit, radio)?;
         return Ok(true);
     }
     if args.iter().any(|a| a == "--apply-proposal") {
@@ -1497,7 +1544,8 @@ async fn serve(
         let mode = c.mode(&app.config);
         c.note(Instant::now(), Kind::System, None, None, format!("gateway started ({mode})"));
         c.flush_audit(None);
-        println!("RADLINK gateway ({mode}, no real radio) at http://{addr}");
+        let what = if mode == "SIMULATION" { ", no real radio" } else { "" };
+        println!("RADLINK gateway ({mode}{what}) at http://{addr}");
     }
 
     // The PTT watchdog runs independently of HTTP requests.
@@ -1857,6 +1905,11 @@ mod tests {
         // Running state is unchanged.
         assert_eq!(app.config.radios.len(), 1);
         // Taking the place of a radio keeps what belongs to the installation.
+        let wired = app_with(|c| c.radios[0].ptt = serial_ptt());
+        let body = json!({ "profile": profile, "id": 1, "replace": true });
+        let (_, v) = call(&wired, "POST", url, Some(ADMIN), None, Some(body)).await;
+        let cand = radlink_config::parse(v["candidate_toml"].as_str().unwrap_or_else(|| panic!("{v}"))).unwrap();
+        assert_eq!(cand.radios[0].ptt, serial_ptt());
         let uhf2 = profile.replace("vhf", "uhf").replace("Radio VHF", "New UHF");
         let (_, v) =
             call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": uhf2, "id": 2, "replace": true })))
@@ -2255,10 +2308,66 @@ mod tests {
     }
 
     #[test]
-    fn a_hardware_ptt_method_has_no_backend_and_never_falls_back_to_the_mock() {
+    fn a_physical_ptt_never_falls_back_to_the_mock() {
         let mut cfg = radlink_config::parse(include_str!("../../../configs/gateway.example.toml")).unwrap();
-        cfg.radios[0].ptt = PttMethod::Serial { port: "x".into() };
+        cfg.radios[0].ptt = PttMethod::Gpio { line: "x".into() };
         assert!(Core::from_config(&cfg).is_err());
+
+        cfg.radios[0].ptt = serial_ptt();
+        let mut core = Core::from_config(&cfg).unwrap();
+        assert_eq!((core.fleet.backend(RadioId(1)), core.mode(&cfg)), (Some(Backend::Hardware), "MIXED"));
+        assert_eq!(core.fleet.state(RadioId(1)), Some(&PttState::Disconnected));
+        let now = Instant::now();
+        let why = core.key(1, "a", now).unwrap_err();
+        assert!(why.contains("/dev/serial/by-id/not-there"), "{why}");
+        core.key(2, "a", now).unwrap();
+    }
+
+    fn serial_ptt() -> PttMethod {
+        let port = "/dev/serial/by-id/not-there".into();
+        PttMethod::Serial { port, line: radlink_config::SerialLine::Rts, lead_ms: 200 }
+    }
+
+    #[tokio::test]
+    async fn the_status_tells_which_radios_really_transmit_and_what_is_wrong() {
+        let app = app_with(|c| c.radios[0].ptt = serial_ptt());
+        let (_, v) = call(&app, "GET", "/api/status", Some(OPER), None, None).await;
+        let of = |i: usize| (v["radios"][i]["ptt_physical"].clone(), v["radios"][i]["ptt_problem"].clone());
+        assert_eq!(of(0).0, true);
+        assert!(of(0).1.as_str().unwrap().contains("not-there"), "{v}");
+        assert_eq!(of(1), (false.into(), Value::Null));
+        let ptt = &v["health"]["subsystems"]["ptt"];
+        assert_eq!(ptt["ok"], false);
+        assert!(ptt["detail"].as_str().unwrap().contains("not-there"), "{ptt}");
+    }
+
+    #[test]
+    fn a_radio_comes_back_when_both_its_ptt_and_its_sound_cards_are_there() {
+        let line = MockPtt::default();
+        let app = app_with_line(line.clone());
+        let mut c = lock(&app.core);
+        let t = Instant::now();
+        let both = [dev("VHFCARD"), dev("UHFCARD")];
+        c.observe_audio(t, &both);
+        c.observe_audio(t + AUDIO_STABLE, &both);
+        c.tick(t);
+        let gone = || Some(radlink_ptt::PttError::Disconnected);
+        let state = |c: &Core| c.fleet.state(RadioId(1)).unwrap().clone();
+        line.fail_with(gone());
+        c.tick(t + LINE_CHECK / 2);
+        assert_eq!(state(&c), PttState::Idle, "not looked at yet");
+        c.tick(t + LINE_CHECK);
+        assert_eq!(state(&c), PttState::Disconnected, "found while nobody transmits");
+        line.fail_with(None);
+        c.tick(t + LINE_CHECK * 2);
+        assert_eq!(state(&c), PttState::Idle);
+
+        line.fail_with(gone());
+        c.observe_audio(t + AUDIO_STABLE * 2, &[dev("UHFCARD")]);
+        line.fail_with(None);
+        c.tick(t + LINE_CHECK * 9);
+        assert_eq!(state(&c), PttState::Disconnected, "its sound card is still missing");
+        assert!(!line.history.lock().unwrap().contains(&true));
     }
 
     #[tokio::test]

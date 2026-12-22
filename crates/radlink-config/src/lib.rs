@@ -94,16 +94,45 @@ impl AudioSelector {
 pub enum PttMethod {
     /// Not chosen/verified yet. This radio cannot TX.
     Unverified,
+    /// The RTS or DTR line of a USB serial adapter with a PTT switch.
     Serial {
-        port: AudioSelectorOrPort,
+        /// A name that stays with the adapter, see `radlink-gateway --list-serial`.
+        port: String,
+        /// From the manual of the adapter. Never guessed, so there is no default.
+        line: SerialLine,
+        /// Time from the PTT to the first sound: a radio needs a moment until it transmits.
+        #[serde(default = "default_lead")]
+        lead_ms: u32,
     },
     Gpio {
         line: String,
     },
 }
 
-/// Control port identifier; deliberately a string so it is not an index number.
-pub type AudioSelectorOrPort = String;
+impl PttMethod {
+    pub fn is_physical(&self) -> bool {
+        *self != Self::Unverified
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SerialLine {
+    Rts,
+    Dtr,
+}
+
+fn default_lead() -> u32 {
+    200
+}
+
+/// `/dev/ttyUSB0` can be another adapter, and so another radio, after the next start.
+fn is_lasting_port(port: &str) -> bool {
+    let linux = ["/dev/serial/by-id/", "/dev/serial/by-path/"].iter().find_map(|dir| port.strip_prefix(dir));
+    let windows = port.get(..3).filter(|c| c.eq_ignore_ascii_case("COM")).map(|_| &port[3..]);
+    linux.is_some_and(|n| !n.is_empty() && !n.contains('/'))
+        || windows.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -402,6 +431,20 @@ pub fn validate(cfg: &GatewayConfig) -> Vec<Issue> {
         if !(1..=600).contains(&r.max_tx_secs) {
             bad(format!("{p}.max_tx_secs"), "must be 1..=600 seconds".into());
         }
+        if let PttMethod::Serial { port, lead_ms, .. } = &r.ptt {
+            if !is_lasting_port(port) {
+                let how = "must be COM<n>, or a name in /dev/serial/by-id or /dev/serial/by-path (see --list-serial)";
+                bad(format!("{p}.ptt.port"), how.into());
+            }
+            let same =
+                |o: &RadioConfig| matches!(&o.ptt, PttMethod::Serial { port: p, .. } if p.eq_ignore_ascii_case(port));
+            if let Some(o) = cfg.radios[..i].iter().find(|o| same(o)) {
+                bad(format!("{p}.ptt.port"), format!("same port as radio {}", o.id));
+            }
+            if *lead_ms > 1_000 {
+                bad(format!("{p}.ptt.lead_ms"), "must be 0..=1000".into());
+            }
+        }
         if r.compat_status == CompatStatus::Unsupported {
             bad(format!("{p}.compat_status"), "the model is marked unsupported".into());
         }
@@ -553,6 +596,36 @@ mod tests {
         let v = c.voice.unwrap();
         assert_eq!(v.radios, [VoiceRadio { radio: 1, transmit: false, open_dbfs: -45, hang_ms: 600 }]);
         assert!(cfg().voice.is_none());
+    }
+
+    #[test]
+    fn a_serial_ptt_needs_a_lasting_port_and_an_explicit_line() {
+        let radio = |ptt: &str| SAMPLE.replacen("max_tx_secs = 60", &format!("max_tx_secs = 60\nptt = {ptt}"), 1);
+        let good = |port: &str| radio(&format!("{{ kind = \"serial\", port = {port:?}, line = \"dtr\" }}"));
+        assert!(parse(&radio("{ kind = \"serial\", port = \"COM3\" }")).is_err(), "the line is never guessed");
+        assert!(!cfg().radios[0].ptt.is_physical());
+        for port in ["/dev/serial/by-id/usb-x-if00", "/dev/serial/by-path/pci-0-port0", "COM3", "com12"] {
+            let c = parse(&good(port)).unwrap_or_else(|e| panic!("{port}: {e:?}"));
+            let expected = PttMethod::Serial { port: port.into(), line: SerialLine::Dtr, lead_ms: 200 };
+            assert_eq!(c.radios[0].ptt, expected);
+            assert!(c.radios[0].ptt.is_physical());
+        }
+        let paths = |ptt: [PttMethod; 2]| {
+            let mut c = cfg();
+            for (r, p) in c.radios.iter_mut().zip(ptt) {
+                r.ptt = p;
+            }
+            validate(&c).into_iter().map(|i| i.path).collect::<Vec<_>>()
+        };
+        let serial = |port: &str, lead_ms| PttMethod::Serial { port: port.into(), line: SerialLine::Rts, lead_ms };
+        for port in
+            ["", "/dev/ttyUSB0", "ttyUSB0", "COM", "COMx", "/dev/serial/by-id/", "/dev/serial/by-id/../../ttyS0"]
+        {
+            assert_eq!(paths([serial(port, 0), PttMethod::Unverified]), ["radios[0].ptt.port"], "{port}");
+        }
+        assert_eq!(paths([serial("COM3", 1_000), serial("COM4", 0)]), [""; 0]);
+        assert_eq!(paths([serial("COM3", 1_001), PttMethod::Unverified]), ["radios[0].ptt.lead_ms"]);
+        assert_eq!(paths([serial("COM3", 0), serial("com3", 0)]), ["radios[1].ptt.port"]);
     }
 
     #[test]
