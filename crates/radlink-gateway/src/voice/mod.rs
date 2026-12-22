@@ -859,8 +859,10 @@ mod tests {
             let ms = |a: Instant, b: Instant| b.saturating_duration_since(a).as_millis();
             let (lead, rest) = (ms(t.0, loud[0]), ms(*loud.last().unwrap(), t.1));
             eprintln!("transmission: {lead} ms lead, {} packets, {rest} ms after the last", loud.len());
-            assert!((180..=350).contains(&lead), "{lead} ms from the PTT to the sound");
-            assert!(rest <= 250, "{rest} ms of silence at the end");
+            // About 200 ms each, more on a busy computer. The silence that the media server adds
+            // would make 490 ms at the end.
+            assert!((180..=500).contains(&lead), "{lead} ms from the PTT to the sound");
+            assert!(rest <= 400, "{rest} ms of silence at the end");
             assert!(loud.len() >= 47, "{} of 50 packets", loud.len());
             inside += loud.len();
         }

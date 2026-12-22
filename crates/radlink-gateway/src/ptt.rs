@@ -118,8 +118,9 @@ fn hand_over(audit: &Path, owner: Option<(u32, u32)>) {
     let Some((uid, gid)) = owner else { return };
     let lock = audit.with_extension("jsonl.lock");
     for p in [audit.parent(), Some(audit), Some(&*lock)].into_iter().flatten() {
+        // Not through links: the service may write there, and must not get any other file this way.
         // Without the right to do this, the files belong to the right person already.
-        let _ = std::os::unix::fs::chown(p, Some(uid), Some(gid));
+        let _ = std::os::unix::fs::lchown(p, Some(uid), Some(gid));
     }
 }
 
@@ -141,6 +142,27 @@ mod tests {
         let keyed = line.history.lock().unwrap().clone();
         let rows = sink.rows.lock().unwrap().clone();
         (keyed, rows, String::from_utf8(out).unwrap(), r.map_err(|e| e.to_string()))
+    }
+
+    /// Only root can give files away, as in the workflow.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_audit_log_gives_no_other_file_away() {
+        use std::os::unix::fs::{chown, symlink, MetadataExt};
+        let d = std::env::temp_dir().join(format!("radlink-hand-over-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("audit")).unwrap();
+        let (secret, log) = (d.join("secret"), d.join("audit/a.jsonl"));
+        std::fs::write(&secret, "").unwrap();
+        if chown(&secret, Some(0), Some(0)).is_ok() {
+            symlink(&secret, &log).unwrap();
+            std::fs::write(log.with_extension("jsonl.lock"), "").unwrap();
+            hand_over(&log, Some((12_345, 12_345)));
+            let uid = |p: &Path| std::fs::symlink_metadata(p).unwrap().uid();
+            assert_eq!((uid(&log.with_extension("jsonl.lock")), uid(&secret)), (12_345, 0));
+        } else {
+            eprintln!("skipped: not root");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
