@@ -30,6 +30,8 @@ const PING: Duration = Duration::from_secs(5);
 const SILENT: Duration = Duration::from_secs(15);
 /// Longest gap that is concealed; also the longest packet Opus knows.
 const CONCEAL: u64 = 120 * RATE as u64 / 1000;
+/// The real time may be ahead of the sound by so much, in samples: 200 ms.
+const PAUSE: u64 = RATE as u64 / 5;
 /// The connection for the own sound, and the one for the others.
 const UP: usize = 0;
 const DOWN: usize = 1;
@@ -55,8 +57,8 @@ impl Room {
     /// Joins in the background. Needs a Tokio runtime. With `speak`, a track is published, muted.
     pub fn join(url: &str, token: &str, speak: bool) -> (Self, mpsc::Receiver<Event>) {
         let (open, on) = watch::channel(false);
-        // More than this would only be delay.
-        let (pcm, sound) = mpsc::channel(5);
+        // One second: a sound card can deliver a lot at once.
+        let (pcm, sound) = mpsc::channel(50);
         let (events, out) = mpsc::channel(256);
         let (url, token) = (url.to_string(), token.to_string());
         tokio::spawn(async move {
@@ -169,6 +171,21 @@ impl Voice {
         let n = add(&mut self.decoder, &d.data, CONCEAL);
         self.next = Some(time + n);
         out
+    }
+}
+
+/// Time stamps for the own sound, in samples.
+#[derive(Default)]
+struct Clock(Option<u64>);
+
+impl Clock {
+    /// Packets follow each other without a gap, even if several come at once. Only after a pause
+    /// the real time counts, so that it stays a pause for the listeners.
+    fn next(&mut self, now: u64) -> u64 {
+        let follows = self.0.map_or(now, |t| t + FRAME as u64);
+        let t = if now > follows + PAUSE { now } else { follows };
+        self.0 = Some(t);
+        t
     }
 }
 
@@ -318,6 +335,7 @@ async fn run(
         owners: HashMap::new(),
         voices: HashMap::new(),
     };
+    let mut clock = Clock::default();
     let mut ping = tokio::time::interval(PING);
     let mut heard = Instant::now();
     loop {
@@ -352,8 +370,7 @@ async fn run(
                 let on = *open.borrow();
                 if let Some(mid) = j.mid.filter(|_| on) {
                     let opus = encoder.encode_vec(&pcm, 1_200).map_err(|e| e.to_string())?;
-                    // Real time, so that a pause is a pause and not a delay.
-                    let time = start.elapsed().as_millis() as u64 / 20 * FRAME as u64;
+                    let time = clock.next(start.elapsed().as_millis() as u64 * u64::from(RATE) / 1000);
                     j.peers[UP].write(mid, time, opus).await?;
                 }
             }
@@ -374,4 +391,23 @@ async fn run(
 /// Completes when the [`Room`] was dropped.
 async fn closed(open: &mut watch::Receiver<bool>) {
     while open.changed().await.is_ok() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packets_that_come_together_get_times_one_after_the_other() {
+        let ms = |t: u64| t * u64::from(RATE) / 1000;
+        let mut c = Clock::default();
+        // Blocks of 100 ms, five packets each, that come a little late or early.
+        for (block, late) in [0, 30, 0, 90, 10].into_iter().enumerate() {
+            for n in 0..5 {
+                assert_eq!(c.next(ms(1_000 + block as u64 * 100 + late)), ms(1_000 + (block as u64 * 5 + n) * 20));
+            }
+        }
+        assert_eq!(c.next(ms(3_000)), ms(3_000), "after a pause");
+        assert_eq!(c.next(ms(3_020)), ms(3_020));
+    }
 }

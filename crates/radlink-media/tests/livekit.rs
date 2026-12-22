@@ -86,6 +86,29 @@ async fn two_rooms_hear_each_other() {
     }
 }
 
+/// Many sound cards deliver more than 20 ms at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_in_large_blocks_arrives_whole() {
+    let Some(url) = livekit() else { return };
+    let (a, mut ea) = Room::join(&url, &token("a", "blocks", SECRET), true);
+    ready(&mut ea).await;
+    let (_b, mut eb) = Room::join(&url, &token("b", "blocks", SECRET), false);
+    ready(&mut eb).await;
+    a.speak(true);
+    let mut heard = 0;
+    for n in 0..11 {
+        // The first block can get lost while the track is being unmuted.
+        for _ in 0..10 {
+            a.send(vec![1_000; FRAME]);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while let Ok(Event::Voice { pcm, .. }) = eb.try_recv() {
+            heard += if n > 0 { pcm.len() } else { 0 };
+        }
+    }
+    assert!((95..=105).contains(&(heard / FRAME)), "{} of 100 packets", heard / FRAME);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_is_ready_without_a_track() {
     let Some(url) = livekit() else { return };

@@ -730,6 +730,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_sound_card_of_a_radio_is_heard_in_the_group() {
+        let Some(livekit) = livekit() else { return };
+        let s = Server::start("card", &livekit).await;
+        let (app, group) = gateway(&s, false).await;
+        let mut phone = Phone::join(&s, "Post 3", &group).await;
+        let mut card = app.voice[&1].listener();
+        let mut heard = 0;
+        for n in 0..30 {
+            // Two seconds of speech in blocks of 100 ms, then the noise of an open channel.
+            let level = if n < 20 { 0.3 } else { 0.001 };
+            let block: Vec<f32> = (0..4_410).map(|i| if i % 44 < 22 { level } else { -level }).collect();
+            card(&block, 44_100);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            while let Ok(e) = phone.events.try_recv() {
+                if let Event::Voice { pcm, .. } = e {
+                    heard += usize::from(pcm.iter().any(|s| *s > 5_000)) * pcm.len() / FRAME;
+                }
+            }
+        }
+        assert!((90..=105).contains(&heard), "{heard} of 100 packets");
+        phone.told(holder(Some("Radio VHF"))).await;
+        phone.told(holder(None)).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn the_radio_transmits_what_the_group_says() {
         let Some(livekit) = livekit() else { return };
         let s = Server::start("tx", &livekit).await;
