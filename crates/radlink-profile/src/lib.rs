@@ -5,7 +5,8 @@
 //! those depend on the installation and are unverified, so the gateway operator supplies them.
 //! Converting a profile never selects a PTT method, so the radio stays unable to transmit.
 
-use radlink_config::{AudioSelector, Band, CompatStatus, PttMethod, RadioConfig};
+use radlink_config::{AudioSelector, PttMethod, RadioConfig, ToneSupport};
+pub use radlink_config::{Band, CompatStatus};
 use radlink_tone::{normalize, Tone};
 use serde::{Deserialize, Serialize};
 
@@ -83,7 +84,8 @@ impl RadioProfile {
         v
     }
 
-    /// Gateway entry for this radio. PTT stays `Unverified` and the status is carried over as is.
+    /// Gateway entry for this radio. The tone values stay in the profile; a confirmed tone only shows
+    /// that the radio can be set to that kind. PTT stays `Unverified` and the status is carried over as is.
     pub fn to_radio_config(&self, id: u8, audio_in: AudioSelector, audio_out: AudioSelector) -> RadioConfig {
         RadioConfig {
             id,
@@ -95,7 +97,10 @@ impl RadioProfile {
             audio_out,
             ptt: PttMethod::Unverified,
             max_tx_secs: 60,
-            tones: Default::default(),
+            tones: ToneSupport {
+                ctcss: [self.rx_tone, self.tx_tone].iter().any(|t| matches!(t, Tone::Ctcss { .. })),
+                dcs: [self.rx_tone, self.tx_tone].iter().any(|t| matches!(t, Tone::Dcs { .. })),
+            },
         }
     }
 }

@@ -121,6 +121,9 @@ This is an excerpt; `[interlock]` and `[auth]` are also required.
 | `--install-service` · `--uninstall-service` | Windows service; add `--start` to start it |
 | `--list-audio` | Show the sound cards and how to refer to them |
 | `--setup-audio` | Listen to the inputs, assign cards to radios and save the choice |
+| `--central` | Overview of [several gateways](docs/gateway/CENTRAL.md) instead of a gateway |
+| `--apply-proposal` | Show and, if you agree, apply the configuration proposed by the centre |
+| `--test-alert` | Send a test message to the `[alerts]` webhook |
 | `--verify-audit <file>` | Check an audit log and exit |
 | `--hash-token` | Turn a token from standard input into a token file entry |
 
@@ -221,6 +224,7 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 | Windows desktop app | 🧪 Starts and stays open in CI (demo mode) · nobody has used it with a cable |
 | Windows installer and service | 🧪 Install, update and removal tested in CI · not code-signed |
 | Central audit archive (PostgreSQL) | 🧪 Tested in CI with PostgreSQL 17 · optional |
+| Several gateways, proposals, alerts | 🧪 Tested with two gateways on one computer · optional |
 | Automatic updates on Windows | 🧪 Signed releases, with a way back if one fails · tested in CI |
 | Linux service package | 🧪 Installed in a Debian 13 VM · not on a real machine yet |
 | Proxmox container script | 🧪 Dry run only · not on a real Proxmox host yet |
@@ -233,10 +237,11 @@ A build or a simulation is not hardware evidence, so no compatibility is claimed
 - [ ] First USB soundcard test record
 - [ ] Physical PTT adapter for the SCOM FC10 PRO
 - [ ] Audio playback to a radio
-- [ ] Profile export from Programming, first real radio protocol
+- [x] Radio profiles from Programming to the Gateway
+- [ ] First real radio protocol
 - [x] Windows installer and service, with automatic updates
 - [x] Central audit archive in PostgreSQL for one or more gateways
-- [ ] Several gateways under one central API
+- [x] Several gateways on one page, with alerts and configuration proposals
 
 Testing with real hardware helps most: the [test record template](docs/gateway/HARDWARE-VERIFICATION.md#7-test-record-template) lists what to note.
 

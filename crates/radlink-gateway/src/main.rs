@@ -8,6 +8,7 @@
 //!   cargo run -p radlink-gateway -- --config configs/gateway.toml [--addr 127.0.0.1:8100]
 //! `--data-dir <dir>` keeps configuration, tokens and audit log together; `--init` creates them.
 //! Windows: `--install-service [--start]` and `--uninstall-service`, both as administrator.
+//! `--central` runs the overview of several gateways instead (see [`central`]).
 //! Tools: `--verify-audit <file>` checks an audit log, `--hash-token` hashes a token from stdin.
 
 use std::collections::{HashMap, VecDeque};
@@ -43,9 +44,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod alert;
 mod archive;
 mod audit_sink;
 mod auth;
+mod central;
+mod proposal;
 #[cfg(windows)]
 mod service;
 mod setup;
@@ -96,6 +100,9 @@ enum Kind {
     System,
 }
 
+/// Normal operation. As text, because the central overview reads kinds from the database.
+const NO_INCIDENT: &[&str] = &["tx", "release", "denied", "auth", "config", "tone"];
+
 impl Kind {
     fn as_str(self) -> &'static str {
         match self {
@@ -116,9 +123,8 @@ impl Kind {
         }
     }
 
-    /// Normal operation is not an incident.
     fn is_incident(self) -> bool {
-        !matches!(self, Self::Tx | Self::Release | Self::Denied | Self::Auth | Self::Config | Self::Tone)
+        !NO_INCIDENT.contains(&self.as_str())
     }
 
     fn of(e: &AuditEvent) -> Self {
@@ -685,7 +691,10 @@ fn stream_json(m: &StreamMetrics) -> Value {
 
 async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     authorize(&app, &headers, Action::View)?;
-    let now = Instant::now();
+    Ok(Json(status_json(&app, Instant::now())))
+}
+
+fn status_json(app: &AppState, now: Instant) -> Value {
     let core = lock(&app.core);
     let radios: Vec<Value> = app
         .config
@@ -708,7 +717,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
     let (_, health) = core.health(&app.config, now);
     let audio_events: Vec<&str> =
         core.history.iter().rev().filter(|e| e.kind == Kind::Audio).take(20).map(|e| e.text.as_str()).collect();
-    Ok(Json(json!({
+    json!({
         "gateway_id": app.config.gateway_id,
         "version": VERSION,
         "uptime_secs": now.saturating_duration_since(core.started).as_secs(),
@@ -722,7 +731,7 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
         "radios": radios,
         "audit_persisted": core.sink.is_some() && core.audit_ok,
         "audio_events": audio_events,
-    })))
+    })
 }
 
 fn history_json(core: &mut Core, keep: impl Fn(&Entry) -> bool) -> Json<Value> {
@@ -859,8 +868,12 @@ async fn config_validate(State(app): State<AppState>, headers: HeaderMap, Json(r
 struct MergeProfileReq {
     profile: String,
     id: u8,
-    audio_in: radlink_config::AudioSelector,
-    audio_out: radlink_config::AudioSelector,
+    /// Without them: the sound cards of the replaced radio, or `auto`.
+    audio_in: Option<radlink_config::AudioSelector>,
+    audio_out: Option<radlink_config::AudioSelector>,
+    /// The profile takes the place of the radio with this ID, whose sound cards and limits stay.
+    #[serde(default)]
+    replace: bool,
 }
 
 /// Dry run: adds a radio profile to the running configuration and returns the candidate TOML.
@@ -892,7 +905,27 @@ async fn config_merge_profile(
         }
     };
     let mut cfg = (*app.config).clone();
-    cfg.radios.push(profile.to_radio_config(req.id, req.audio_in, req.audio_out));
+    let old = if req.replace { cfg.radios.iter().position(|r| r.id == req.id) } else { None };
+    if req.replace && old.is_none() {
+        return Ok(rejected(vec![json!({ "path": "id", "message": format!("there is no radio {}", req.id) })]));
+    }
+    let previous = old.map(|i| cfg.radios[i].clone());
+    let auto = || radlink_config::AudioSelector { auto: true, ..Default::default() };
+    let audio = |new: Option<radlink_config::AudioSelector>, kept: Option<&radlink_config::AudioSelector>| {
+        new.or_else(|| kept.cloned()).unwrap_or_else(auto)
+    };
+    let mut radio = profile.to_radio_config(
+        req.id,
+        audio(req.audio_in, previous.as_ref().map(|r| &r.audio_in)),
+        audio(req.audio_out, previous.as_ref().map(|r| &r.audio_out)),
+    );
+    if let Some(p) = &previous {
+        radio.max_tx_secs = p.max_tx_secs;
+    }
+    match old {
+        Some(i) => cfg.radios[i] = radio,
+        None => cfg.radios.push(radio),
+    }
     let issues = radlink_config::validate(&cfg);
     let mut list: Vec<Value> = issues.iter().map(|i| json!({ "path": i.path, "message": i.message })).collect();
     list.extend(gateway_refusals(&cfg).into_iter().map(|m| json!({ "path": "", "message": m })));
@@ -1270,12 +1303,12 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
 }
 
 /// Bearer tokens would cross the network in clear text, so a non-local address needs a decision.
-fn check_bind(addr: SocketAddr, cfg: &GatewayConfig) -> Result<(), String> {
-    if addr.ip().is_loopback() || cfg.network.remote_access == RemoteAccess::BehindTlsProxy {
+fn check_bind(addr: SocketAddr, behind_proxy: bool) -> Result<(), String> {
+    if addr.ip().is_loopback() || behind_proxy {
         return Ok(());
     }
     Err(format!(
-        "refusing to listen on {addr}: the gateway has no TLS of its own. Put a TLS reverse proxy in front of it \
+        "refusing to listen on {addr}: RADLINK has no TLS of its own. Put a TLS reverse proxy in front of it \
          and set [network] remote_access = \"behind_tls_proxy\""
     ))
 }
@@ -1384,6 +1417,24 @@ fn run_tool(args: &[String]) -> Result<bool, Box<dyn Error>> {
         sound::list()?;
         return Ok(true);
     }
+    if args.iter().any(|a| a == "--apply-proposal") {
+        proposal::apply(&paths(args).0)?;
+        return Ok(true);
+    }
+    if args.iter().any(|a| a == "--test-alert") {
+        let path = paths(args).0;
+        let (alerts, name) = if args.iter().any(|a| a == "--central") {
+            (central::load(&path)?.alerts, "central".to_string())
+        } else {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let c = radlink_config::parse(&text).map_err(|e| format!("{e:?}"))?;
+            (c.alerts, c.gateway_id)
+        };
+        let alerts = alerts.ok_or("the configuration has no [alerts]")?;
+        alert::Target::load(&alerts, &name)?.send(&format!("RADLINK {name}: this is a test message"))?;
+        println!("The address accepted the message. Check that it arrived.");
+        return Ok(true);
+    }
     if args.iter().any(|a| a == "--setup-audio") {
         sound::setup(&paths(args).0)?;
         return Ok(true);
@@ -1430,6 +1481,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if run_tool(&args)? {
         return Ok(());
     }
+    if args.iter().any(|a| a == "--central") {
+        let addr = arg(&args, "--addr").unwrap_or_else(|| "127.0.0.1:8200".into()).parse()?;
+        let path = arg(&args, "--config").unwrap_or_else(|| "configs/central.toml".into());
+        return tokio::runtime::Runtime::new()?.block_on(central::serve(Path::new(&path), addr, stop_signal()));
+    }
     run(args, stop_signal(), || {})
 }
 
@@ -1464,7 +1520,8 @@ async fn serve(
             format!("invalid configuration:\n{}", lines.join("\n"))
         }
     })?;
-    check_bind(addr, &cfg)?;
+    check_bind(addr, cfg.network.remote_access == RemoteAccess::BehindTlsProxy)?;
+    let alerts = cfg.alerts.as_ref().map(|a| alert::Target::load(a, &cfg.gateway_id)).transpose()?;
     let app = build_state(cfg)?;
     let core = app.core.clone();
     let meta = SinkMeta { gateway: app.config.gateway_id.clone(), boot: boot_id().into() };
@@ -1517,12 +1574,36 @@ async fn serve(
             toml: toml::to_string(&*app.config)?,
             audit: audit_path,
             status: app.archive.clone(),
+            snapshot: {
+                let a = app.clone();
+                Box::new(move || status_json(&a, Instant::now()))
+            },
         };
         let c = core.clone();
         tokio::spawn(task.run(move |text| {
             eprintln!("{text}");
             lock(&c).note(Instant::now(), Kind::System, None, None, text);
         }));
+    }
+
+    if let Some(target) = alerts {
+        let (a, send) = (app.clone(), alert::sender(target));
+        tokio::spawn(async move {
+            let mut watch = alert::Watch::default();
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let now = Instant::now();
+                let (ready, health) = lock(&a.core).health(&a.config, now);
+                if health["shutting_down"] == true {
+                    return;
+                }
+                let (keys, texts): (Vec<_>, Vec<_>) = central::failing(&health).into_iter().unzip();
+                if watch.changed(now, (!ready).then(|| keys.join(","))) {
+                    let what = if ready { "working again".into() } else { format!("not ready; {}", texts.join("; ")) };
+                    let _ = send.send(format!("RADLINK {}: {what}", a.config.gateway_id));
+                }
+            }
+        });
     }
 
     if app.config.auth.tokens_file.is_some() {
@@ -1811,6 +1892,18 @@ mod tests {
         assert!(cand.radios.iter().all(|r| r.ptt == radlink_config::PttMethod::Unverified));
         // Running state is unchanged.
         assert_eq!(app.config.radios.len(), 1);
+        // Taking the place of a radio keeps what belongs to the installation.
+        let uhf2 = profile.replace("vhf", "uhf").replace("Radio VHF", "New UHF");
+        let (_, v) =
+            call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": uhf2, "id": 2, "replace": true })))
+                .await;
+        let cand = radlink_config::parse(v["candidate_toml"].as_str().unwrap()).unwrap();
+        assert_eq!((cand.radios.len(), cand.radios[0].name.as_str()), (1, "New UHF"));
+        assert_eq!(cand.radios[0].audio_in, app.config.radios[0].audio_in);
+        let (_, v) =
+            call(&app, "POST", url, Some(ADMIN), None, Some(json!({ "profile": uhf2, "id": 7, "replace": true })))
+                .await;
+        assert_eq!(v["valid"], false);
         // Same band twice, bad profile and duplicate id are reported, not merged.
         let uhf = profile.replace("vhf", "uhf");
         let (_, v) = call(
@@ -2188,13 +2281,13 @@ mod tests {
         let mut cfg = radlink_config::parse(include_str!("../../../configs/gateway.example.toml")).unwrap();
         let addr = |s: &str| s.parse::<SocketAddr>().unwrap();
         for ok in ["127.0.0.1:1", "[::1]:1"] {
-            assert!(check_bind(addr(ok), &cfg).is_ok());
+            assert!(check_bind(addr(ok), cfg.network.remote_access == RemoteAccess::BehindTlsProxy).is_ok());
         }
         for bad in ["0.0.0.0:1", "192.168.1.5:1", "[::]:1"] {
-            assert!(check_bind(addr(bad), &cfg).is_err());
+            assert!(check_bind(addr(bad), cfg.network.remote_access == RemoteAccess::BehindTlsProxy).is_err());
         }
         cfg.network.remote_access = radlink_config::RemoteAccess::BehindTlsProxy;
-        assert!(check_bind(addr("0.0.0.0:1"), &cfg).is_ok());
+        assert!(check_bind(addr("0.0.0.0:1"), cfg.network.remote_access == RemoteAccess::BehindTlsProxy).is_ok());
     }
 
     #[test]

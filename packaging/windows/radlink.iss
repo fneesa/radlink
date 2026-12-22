@@ -52,6 +52,7 @@ Source: "{#Bin}\radlink-desktop.exe"; DestDir: "{app}"; Components: programming;
 Source: "{#Bin}\radlink-web.exe"; DestDir: "{app}"; Components: programming; Flags: ignoreversion
 Source: "{#Bin}\radlink-gateway.exe"; DestDir: "{app}"; Components: gateway; Flags: ignoreversion
 Source: "{#Root}\configs\gateway.example.toml"; DestDir: "{app}"; Components: gateway; Flags: ignoreversion
+Source: "{#Root}\configs\central.example.toml"; DestDir: "{app}"; Components: gateway; Flags: ignoreversion
 Source: "{#Root}\packaging\postgres\schema.sql"; DestDir: "{app}"; Components: gateway; Flags: ignoreversion
 Source: "{#Root}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\NOTICE"; DestDir: "{app}"; Flags: ignoreversion

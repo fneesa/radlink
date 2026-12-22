@@ -77,6 +77,18 @@ fn random_token() -> Result<String, Box<dyn Error>> {
     Ok(b.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Changes the configuration file and keeps the previous one next to it.
+pub fn replace(path: &Path, new: &str) -> std::io::Result<()> {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".bak");
+    std::fs::copy(path, &backup)?;
+    // Written in place: a replaced file would lose its owner and permissions.
+    std::fs::write(path, new)?;
+    let (path, backup) = (path.display(), Path::new(&backup).display());
+    println!("\nSaved in {path}; the previous file is {backup}. Restart the gateway now.");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -220,12 +220,7 @@ pub fn setup(path: &Path) -> Res<()> {
     let devices = scan_devices().map_err(|e| format!("{e:?}"))?;
     println!("If the gateway service is running, stop it first: it may be using the sound cards.\n");
     let new = interview(&text, &devices, listen, &mut std::io::stdin().lock(), &mut std::io::stdout())?;
-    let mut backup = path.as_os_str().to_owned();
-    backup.push(".bak");
-    std::fs::copy(path, &backup)?;
-    // Written in place: a replaced file would lose its owner and permissions.
-    std::fs::write(path, new)?;
-    println!("\nSaved in {shown}; the previous file is {}. Restart the gateway now.", Path::new(&backup).display());
+    crate::setup::replace(path, &new)?;
     Ok(())
 }
 

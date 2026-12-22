@@ -1,0 +1,17 @@
+# Example for `radlink-gateway --central`: one overview of several gateways.
+# See docs/gateway/CENTRAL.md. It contains no secrets; they are in the files named here.
+
+tokens_file = "configs/central-tokens"   # <admin|operator> <name> <hash from `radlink-gateway --hash-token`>
+offline_after_secs = 90                  # gateways report every 15 seconds
+
+[database]
+url_file = "configs/central-database-url"   # postgres://central:<password>@db.example.org/radlink
+# ca_file = "configs/db-ca.pem"             # if the server's certificate is from your own CA
+
+[network]
+remote_access = "disabled"               # "behind_tls_proxy" allows a non-local --addr
+
+# Messages when a gateway goes offline, is not ready, or its archive is damaged, and when it is well again.
+# [alerts]
+# url_file = "configs/alert-url"         # https://... of a webhook
+# format = "json"                        # or "text"

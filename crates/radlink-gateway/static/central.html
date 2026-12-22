@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RADLINK Central</title>
+<style>
+body{font:14px system-ui,sans-serif;background:#14181d;color:#e6eaef;margin:0;padding:16px;max-width:980px;margin-inline:auto}
+h1{font-size:20px;margin:0 0 8px}h2{font-size:15px;margin:0 0 8px}
+.card{background:#1b2026;border:1px solid #2c343d;border-radius:8px;padding:12px;margin:12px 0}
+.banner{background:#3a2f14;color:#f2c265;border-radius:8px;padding:10px;margin:8px 0}
+.muted,.muted>div:not(.ok):not(.err){color:#97a2af}.err{color:#ff8c84}.ok{color:#6fd399}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #2c343d}
+button,input,select{font:inherit;padding:5px 9px;border-radius:6px;border:1px solid #2c343d;background:#242b33;color:#e6eaef}
+button:disabled{opacity:.5}
+textarea{width:100%;box-sizing:border-box;min-height:320px;font:12px ui-monospace,monospace;background:#14181d;color:#e6eaef;border:1px solid #2c343d;border-radius:6px;padding:8px}
+.wrap{overflow-x:auto}
+</style></head><body>
+<h1>RADLINK Central</h1>
+<div class="banner">An overview only: nothing here can key a radio. Gateways are controlled at their own dashboard.</div>
+<div class="card"><h2>Access</h2>
+ <input id="token" type="password" placeholder="Token (kept in this tab's session)" size="30">
+ <button id="save">Save</button> <span id="auth" class="muted"></span></div>
+<div class="card"><h2>Gateways</h2><div class="wrap"><table><thead><tr><th>Gateway</th><th>State</th><th>Last report</th><th>Version</th><th>Radios</th><th>Proposal</th><th></th></tr></thead><tbody id="gateways"></tbody></table></div></div>
+<div class="card" id="editor" hidden><h2 id="etitle"></h2>
+ <div class="muted">This is the configuration the gateway runs with. A change is only a proposal: an administrator applies it on the gateway's computer with <code>radlink-gateway --apply-proposal</code>. Access, network, archive and alert settings can only be changed there.</div>
+ <p><textarea id="toml" spellcheck="false" aria-label="Configuration"></textarea></p>
+ <p><input id="note" placeholder="What changes and why" size="40" maxlength="200"> <button id="propose">Propose</button> <button id="close">Close</button> <span id="eresult" role="status"></span></p>
+ <div class="muted">Used since: <span id="history"></span></div></div>
+<div class="card"><h2>Events</h2><p><select id="filter" aria-label="Gateway"><option value="">all gateways</option></select>
+ <label><input id="all" type="checkbox"> also normal operation</label></p><div id="events" class="muted"></div></div>
+<script src="/central.js"></script></body></html>

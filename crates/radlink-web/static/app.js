@@ -147,7 +147,35 @@
     });
   }
 
+  async function saveProfile(ev) {
+    ev.preventDefault();
+    const out = $("profile-result");
+    try {
+      const res = await fetch("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(ev.target))),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        let issues = [text];
+        try { issues = JSON.parse(text).issues; } catch (_) { /* plain text */ }
+        out.textContent = "Not saved. " + issues.join(" · ");
+        return;
+      }
+      const link = el("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "application/toml" }));
+      link.download = "radio-profile.toml";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      out.textContent = "Saved as radio-profile.toml. Open it in the Gateway dashboard under \"Add a radio\".";
+    } catch (err) {
+      out.textContent = "Not saved: " + err.message;
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    $("profile").addEventListener("submit", saveProfile);
     refresh();
     connect();
   });
