@@ -32,7 +32,7 @@ sealed interface Act {
     data class Play(val tone: Tone) : Act
 
     /** Answered with [Talk.room]. */
-    data class JoinRoom(val group: String, val url: String, val token: String) : Act
+    data class JoinRoom(val group: String, val url: String, val token: String, val speak: Boolean) : Act
     data object LeaveRoom : Act
 
     /** Play the voice of this device and of no other. */
@@ -145,7 +145,9 @@ class Talk(firstPress: Long, private val send: (String) -> Unit, private val act
     fun incoming(m: Incoming) {
         when (m) {
             is Incoming.Welcome -> welcome(m)
-            is Incoming.Access -> if (m.group == group) act(Act.JoinRoom(m.group, m.url, m.token))
+            is Incoming.Access -> groups.find { it.id == group && it.id == m.group }?.let {
+                act(Act.JoinRoom(m.group, m.url, m.token, it.maySpeak))
+            }
             is Incoming.Granted -> when {
                 floor == Floor.ASKING && m.id == press -> {
                     floor = Floor.OPENING

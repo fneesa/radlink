@@ -64,15 +64,39 @@ pub enum Reason {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToApp {
-    Welcome { device: String, groups: Vec<GroupInfo> },
-    Access { group: Id, url: String, token: String },
-    Granted { id: u64, limit_secs: u64 },
+    Welcome {
+        device: String,
+        groups: Vec<GroupInfo>,
+    },
+    Access {
+        group: Id,
+        url: String,
+        token: String,
+    },
+    Granted {
+        id: u64,
+        limit_secs: u64,
+    },
     /// Without this the app has to assume that it lost the floor.
-    Renewed { id: u64 },
-    Denied { id: u64, reason: Reason },
-    Revoked { id: u64, reason: Reason },
-    Floor { group: Id, holder: Option<Speaker> },
-    Members { group: Id, online: usize },
+    Renewed {
+        id: u64,
+    },
+    Denied {
+        id: u64,
+        reason: Reason,
+    },
+    Revoked {
+        id: u64,
+        reason: Reason,
+    },
+    Floor {
+        group: Id,
+        holder: Option<Speaker>,
+    },
+    Members {
+        group: Id,
+        online: usize,
+    },
     Removed,
 }
 

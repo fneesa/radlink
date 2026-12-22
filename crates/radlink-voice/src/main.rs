@@ -17,6 +17,7 @@ use radlink_service::http::{check_bind, stop_signal};
 use radlink_service::{audit_sink, auth};
 
 const USAGE: &str = "usage: radlink-voice --config <file> [--addr 127.0.0.1:8300]
+       radlink-voice --check <file>          checks a configuration file
        radlink-voice --hash-token            reads a token, prints its hash for the token file
        radlink-voice --verify-audit <file>   checks the audit log";
 
@@ -47,10 +48,15 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         println!("audit chain intact: {} records", r.records);
         return Ok(());
     }
-    let path = arg(args, "--config").ok_or(USAGE)?;
+    let check = arg(args, "--check");
+    let path = check.clone().or_else(|| arg(args, "--config")).ok_or(USAGE)?;
     let addr: SocketAddr = arg(args, "--addr").unwrap_or_else(|| "127.0.0.1:8300".into()).parse()?;
     let config = config::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?)
         .map_err(|e| format!("{path}: {e}"))?;
+    if check.is_some() {
+        println!("{path} is valid");
+        return Ok(());
+    }
     check_bind(addr, config.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let file = &config.livekit.keys_file;
     let keys = config::parse_keys(&std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?)

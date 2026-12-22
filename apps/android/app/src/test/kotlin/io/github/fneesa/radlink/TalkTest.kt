@@ -47,7 +47,7 @@ class TalkTest {
         talk.incoming(Incoming.Welcome("Post 3", listOf(ops, guard)))
         assertEquals(listOf(Protocol.select("g-1")), sent)
         talk.incoming(Incoming.Access("g-1", "wss://x", "t"))
-        assertEquals(listOf<Act>(Act.JoinRoom("g-1", "wss://x", "t")), acts)
+        assertEquals(listOf<Act>(Act.JoinRoom("g-1", "wss://x", "t", speak = true)), acts)
         assertEquals("not ready before the voice is", State.Connecting, talk.state)
         talk.room(true)
         assertEquals(State.Idle, talk.state)

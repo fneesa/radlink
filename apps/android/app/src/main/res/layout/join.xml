@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true" android:fitsSystemWindows="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="10dp">
+        <TextView style="@style/Title" android:text="@string/join_title" />
+        <TextView style="@style/Text" android:text="@string/join_text" android:textColor="@color/muted" />
+        <Button android:id="@+id/scan" style="@style/Row" android:text="@string/scan" />
+        <TextView style="@style/Text" android:labelFor="@+id/server" android:text="@string/server" />
+        <EditText android:id="@id/server" style="@style/Text" android:layout_marginTop="0dp" android:hint="@string/server_hint" android:importantForAutofill="no" android:inputType="textUri" android:minHeight="44dp" android:textColorHint="@color/muted" />
+        <TextView style="@style/Text" android:labelFor="@+id/code" android:text="@string/code" />
+        <EditText android:id="@id/code" style="@style/Text" android:layout_marginTop="0dp" android:importantForAutofill="no" android:inputType="textCapCharacters|textNoSuggestions" android:minHeight="44dp" />
+        <Button android:id="@+id/join" style="@style/Row" android:gravity="center" android:text="@string/join" />
+        <TextView android:id="@+id/result" style="@style/Text" android:accessibilityLiveRegion="polite" />
+    </LinearLayout>
+</ScrollView>

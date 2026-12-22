@@ -17,14 +17,15 @@ class ControlTest {
     private val server = MockWebServer()
     private val events = LinkedBlockingQueue<String>()
     private lateinit var control: Control
+    private val onRunner = ThreadLocal.withInitial { false }
 
     @Before
     fun start() {
         server.start()
         val url = server.url("/").toString().trimEnd('/')
-        control = Control(url, "secret", run = { it() }, wait = { 50 }, listener = object : Control.Listener {
-            override fun connected() { events += "connected" }
-            override fun lost() { events += "lost" }
+        control = Control(url, "secret", post = { onRunner.set(true); it(); onRunner.set(false) }, wait = { 50 }, listener = object : Control.Listener {
+            override fun connected() { events += if (onRunner.get()) "connected" else "wrong thread" }
+            override fun lost() { events += if (onRunner.get()) "lost" else "wrong thread" }
             override fun received(text: String) { events += text }
             override fun refused(why: Control.Refusal) { events += why.name }
         })

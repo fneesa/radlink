@@ -18,6 +18,8 @@ android {
         versionName = appVersion
         versionCode = major * 1_000_000 + minor * 10_000 + patch
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // x86_64 is for emulators and Chromebooks; no handheld uses 32-bit x86 any more.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildFeatures { buildConfig = true }
     compileOptions {
@@ -28,8 +30,17 @@ android {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.livekit:livekit-android:2.32.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.core:core:1.16.0")
+    implementation("androidx.media:media:1.7.1")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
     // Android has this built in, the JVM of the tests does not.
     testImplementation("org.json:json:20261213")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

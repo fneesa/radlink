@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true" android:fitsSystemWindows="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="10dp">
+        <TextView style="@style/Title" android:text="@string/settings" />
+        <Button android:id="@+id/ptt" style="@style/Row" />
+        <TextView style="@style/Text" android:labelFor="@+id/volume" android:text="@string/volume" />
+        <SeekBar android:id="@id/volume" android:layout_width="match_parent" android:layout_height="44dp" />
+        <CheckBox android:id="@+id/tones" style="@style/Text" android:minHeight="44dp" android:text="@string/tones" />
+        <Button android:id="@+id/battery" style="@style/Row" android:text="@string/battery" />
+        <Button android:id="@+id/off" style="@style/Row" android:text="@string/turn_off" />
+        <TextView style="@style/Title" android:text="@string/support" />
+        <TextView android:id="@+id/details" style="@style/Text" android:textColor="@color/muted" android:textSize="14sp" />
+        <Button android:id="@+id/leave" style="@style/Row" android:text="@string/leave" android:textColor="@color/bad" />
+    </LinearLayout>
+</ScrollView>

@@ -43,13 +43,13 @@ fun join(link: JoinLink): Result<Joined> = runCatching {
 /**
  * The control connection. It comes back by itself until [stop].
  *
- * @param run brings a call to the thread of the listener, where all methods must be called too.
+ * @param post brings a call to the thread of the listener, where all methods must be called too.
  * @param wait milliseconds before the given attempt, counted from 1.
  */
 class Control(
     private val server: String,
     private val token: String,
-    private val run: (() -> Unit) -> Unit,
+    private val post: (() -> Unit) -> Unit,
     private val wait: (Int) -> Long = { min(15_000L, 1000L shl min(it - 1, 4)) },
     private val listener: Listener,
 ) {
@@ -127,7 +127,7 @@ class Control(
 
     private inner class Events : WebSocketListener() {
         /** Runs [f] unless this connection has been replaced or stopped. */
-        private fun mine(s: WebSocket, f: () -> Unit) = run {
+        private fun mine(s: WebSocket, f: () -> Unit) = post {
             if (synchronized(lock) { socket === s }) f()
         }
 

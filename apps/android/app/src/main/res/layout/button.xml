@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true" android:fitsSystemWindows="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="10dp">
+        <TextView style="@style/Title" android:text="@string/ptt_button" />
+        <TextView android:id="@+id/now" style="@style/Text" android:textColor="@color/muted" />
+        <TextView style="@style/Text" android:text="@string/ptt_press" />
+        <TextView android:id="@+id/found" style="@style/Title" android:accessibilityLiveRegion="polite" />
+        <TextView android:id="@+id/screen_off" style="@style/Text" android:visibility="gone" />
+        <Button android:id="@+id/use" style="@style/Row" android:gravity="center" android:text="@string/ptt_use" android:visibility="gone" />
+        <Button android:id="@+id/screen_only" style="@style/Row" android:text="@string/ptt_screen_only" />
+        <TextView style="@style/Text" android:text="@string/ptt_key_help" android:textColor="@color/muted" android:textSize="14sp" />
+        <Button android:id="@+id/key_service" style="@style/Row" android:text="@string/key_service_open" />
+        <TextView style="@style/Text" android:text="@string/ptt_type" android:textColor="@color/muted" android:textSize="14sp" />
+        <EditText android:id="@+id/down" style="@style/Text" android:hint="@string/ptt_down" android:importantForAutofill="no" android:inputType="textNoSuggestions" android:minHeight="44dp" android:textColorHint="@color/muted" />
+        <EditText android:id="@+id/up" style="@style/Text" android:hint="@string/ptt_up" android:importantForAutofill="no" android:inputType="textNoSuggestions" android:minHeight="44dp" android:textColorHint="@color/muted" />
+        <Button android:id="@+id/typed" style="@style/Row" android:gravity="center" android:text="@string/ptt_use" />
+    </LinearLayout>
+</ScrollView>
