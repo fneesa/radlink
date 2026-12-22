@@ -26,12 +26,14 @@ canvas{background:#fff;border-radius:6px;max-width:100%}
  <p class="admin"><input id="gname" placeholder="Name of a new group" maxlength="40"> <button id="gadd">Add group</button></p></div>
 <div class="card"><h2>Devices</h2><div class="wrap"><table><thead id="dhead"></thead><tbody id="devices"></tbody></table></div>
  <p class="admin"><input id="dname" placeholder="Name of a new device, e.g. Post 3" maxlength="40"> <button id="dadd">Add device</button></p>
+ <p class="admin"><input id="wname" placeholder="Name of a gateway, e.g. Site 1" maxlength="24"> <label>radios start in <select id="wgroup"></select></label> <button id="wadd">Connect a gateway</button></p>
  <p id="result" role="status"></p></div>
 <div class="card" id="join" hidden><h2 id="jtitle"></h2>
  <div class="row"><canvas id="qr" role="img" aria-label="QR code with the join link"></canvas>
- <div><p>Open RADLINK on the device and scan this, or type the server and the code:</p>
+ <div><p id="jhow"></p>
   <p class="muted" id="server"></p><p id="code"></p>
-  <p class="muted">It works once, within 15 minutes. A token the device already has stays valid until then.</p>
+  <p id="jlink" hidden><input id="link" readonly size="44" aria-label="Link for the gateway"> <button id="copy">Copy</button></p>
+  <p class="muted">It works once, within 15 minutes. What has joined before keeps working until then.</p>
   <button id="jclose">Close</button></div></div></div>
 <div class="card"><h2>Events</h2><div id="events" class="muted"></div></div>
 <script src="/admin.js"></script></body></html>

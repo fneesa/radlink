@@ -58,6 +58,10 @@ function draw(s) {
   const head = el('tr');
   for (const t of ['Device', 'State', ...s.groups.map((g) => g.name), '']) head.append(el('th', t));
   $('dhead').replaceChildren(head);
+  const start = $('wgroup').value;
+  $('wgroup').replaceChildren(...s.groups.map((g) => { const o = el('option', g.name); o.value = g.id; return o; }));
+  if (s.groups.some((g) => g.id === start)) $('wgroup').value = start;
+  $('wadd').disabled = !s.groups.length;
   $('devices').replaceChildren(...s.devices.map((d) => {
     const tr = el('tr'), group = s.groups.find((g) => g.id === d.group);
     const state = d.online ? 'online' + (group ? ' in ' + group.name : '') : !d.joined ? 'has not joined yet' : d.seen_secs_ago === null ? 'offline' : 'offline, seen ' + ago(d.seen_secs_ago);
@@ -72,7 +76,7 @@ function draw(s) {
       td.append(pick); tr.append(td);
     }
     const td = el('td');
-    td.append(button('Join code', '', () => code(d)), ' ',
+    td.append(button('Join code', '', () => d.gateway ? gateway(d.gateway, d.group || Object.keys(d.members)[0] || $('wgroup').value) : code(d)), ' ',
       button('Remove', 'danger', () => confirm('Remove ' + d.name + '? It can no longer connect.') && change('DELETE', '/api/devices/' + d.id, undefined, d.name + ' was removed.')));
     tr.append(td);
     return tr;
@@ -80,21 +84,41 @@ function draw(s) {
   if (!s.devices.length) $('devices').append(el('tr', 'No device yet.'));
 }
 
+function showCode(title, how, r) {
+  $('jtitle').textContent = title;
+  $('jhow').textContent = how;
+  $('code').textContent = r.data.code.slice(0, 4) + '-' + r.data.code.slice(4);
+  $('server').textContent = new URL(r.data.link).searchParams.get('server');
+  $('qr').hidden = !r.data.qr;
+  $('jlink').hidden = !!r.data.qr;
+  $('link').value = r.data.qr ? '' : r.data.link;
+  $('copy').textContent = 'Copy';
+  $('join').hidden = false;
+  $('join').scrollIntoView({ block: 'nearest' });
+}
+/** One code for all radios of a gateway; also to join again, or after a radio was added to it. */
+async function gateway(name, group) {
+  const r = await change('POST', '/api/gateways/code', { name, group }, 'A new code was made for the gateway ' + name.trim() + '.');
+  if (r.ok) showCode('Join code for the gateway ' + name.trim(), 'Open the dashboard of the gateway, and paste the link under Voice group, or type the server and the code:', r);
+  return r;
+}
 async function code(d) {
   const r = await change('POST', '/api/devices/' + d.id + '/code', {}, 'A new code was made for ' + d.name + '.');
   if (!r.ok) return;
-  $('jtitle').textContent = 'Join code for ' + d.name;
-  $('code').textContent = r.data.code.slice(0, 4) + '-' + r.data.code.slice(4);
-  $('server').textContent = new URL(r.data.link).searchParams.get('server');
+  showCode('Join code for ' + d.name, 'Open RADLINK on the device and scan this, or type the server and the code:', r);
   // Four light modules around the code, as the standard asks for.
   const n = r.data.qr.length, size = 5, c = $('qr'), x = c.getContext('2d');
   c.width = c.height = (n + 8) * size;
   x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
   r.data.qr.forEach((row, y) => [...row].forEach((v, i) => { if (v === '1') x.fillRect((i + 4) * size, (y + 4) * size, size, size); }));
-  $('join').hidden = false;
-  $('join').scrollIntoView({ block: 'nearest' });
 }
-$('jclose').onclick = () => { $('join').hidden = true; $('code').textContent = ''; };
+$('jclose').onclick = () => { $('join').hidden = true; $('code').textContent = $('link').value = ''; };
+$('copy').onclick = async () => {
+  $('link').select();
+  // Browsers offer the clipboard only over HTTPS and on this computer. The link is selected anyway.
+  try { await navigator.clipboard.writeText($('link').value); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Press Ctrl+C'; }
+};
+$('wadd').onclick = async () => { if ((await gateway($('wname').value, $('wgroup').value)).ok) $('wname').value = ''; };
 $('gadd').onclick = async () => { if ((await change('POST', '/api/groups', { name: $('gname').value }, 'The group was added.')).ok) $('gname').value = ''; };
 $('dadd').onclick = async () => {
   // A new device starts in all groups if there is only one.

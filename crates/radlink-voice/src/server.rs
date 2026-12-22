@@ -39,6 +39,8 @@ const JS: &str = include_str!("../static/admin.js");
 const PROTOCOL: &str = "1";
 const MAX_BODY: usize = 16 * 1024;
 const MAX_MESSAGE: usize = 4096;
+/// Radios of one gateway.
+const MAX_RADIOS: usize = 16;
 /// An app sends one or two messages a second.
 const MAX_PER_SECOND: u32 = 20;
 const PING: Duration = Duration::from_secs(5);
@@ -274,6 +276,54 @@ async fn join(State(app): State<App>, headers: HeaderMap, ext: Extensions, Json(
 }
 
 #[derive(Deserialize)]
+struct JoinGateway {
+    code: String,
+    radios: Vec<JoinRadio>,
+}
+
+#[derive(Deserialize)]
+struct JoinRadio {
+    radio: u8,
+    name: String,
+}
+
+/// A device and a token for each radio of a gateway.
+async fn join_gateway(
+    State(app): State<App>,
+    headers: HeaderMap,
+    ext: Extensions,
+    Json(req): Json<JoinGateway>,
+) -> ApiResult {
+    let radios: Vec<(u8, String)> = req.radios.into_iter().map(|r| (r.radio, r.name)).collect();
+    let different: HashSet<u8> = radios.iter().map(|(n, _)| *n).collect();
+    if !(1..=MAX_RADIOS).contains(&radios.len()) || different.len() != radios.len() {
+        let text = format!("a gateway joins with 1 to {MAX_RADIOS} different radios");
+        return Err(ApiError(StatusCode::BAD_REQUEST, text));
+    }
+    let address = app.address(&headers, &ext);
+    let now = Instant::now();
+    let mut core = lock(&app.core);
+    let made = core
+        .hub
+        .registry
+        .join_gateway(&req.code, &radios, &address, now)
+        .map_err(|e| not_joined(e, "this code is for a phone or a single radio; make one for a gateway"))?;
+    let mut gateway = String::new();
+    let mut answer = Vec::new();
+    for (radio, id, token) in made {
+        let out = core.hub.drop_device(&id, now);
+        app.perform(&mut core, out, None);
+        let Some(d) = core.hub.registry.device(&id) else { continue };
+        gateway = d.gateway.as_ref().map(|g| g.name.clone()).unwrap_or_default();
+        answer.push(json!({ "radio": radio, "device": d.name, "token": token }));
+    }
+    let text =
+        format!("{gateway} joined with a code, {} radio{}", answer.len(), if answer.len() == 1 { "" } else { "s" });
+    app.record(&mut core, "device", Some(gateway.clone()), text);
+    Ok(Json(json!({ "gateway": gateway, "server": app.config.name, "radios": answer })))
+}
+
+#[derive(Deserialize)]
 struct Version {
     #[serde(default)]
     v: String,
@@ -377,7 +427,7 @@ async fn state(State(app): State<App>, headers: HeaderMap) -> ApiResult {
         .map(|d| {
             let on = hub.group_of(&d.id);
             json!({
-                "id": d.id, "name": d.name, "joined": d.token.is_some(), "online": on.is_some(),
+                "id": d.id, "name": d.name, "gateway": d.gateway.as_ref().map(|g| &g.name), "joined": d.token.is_some(), "online": on.is_some(),
                 "group": on.flatten(), "members": d.members,
                 "seen_secs_ago": core.last_seen.get(&d.id).map(|t| t.elapsed().as_secs()),
             })
@@ -441,6 +491,22 @@ async fn new_code(State(app): State<App>, headers: HeaderMap, UrlPath(id): UrlPa
 }
 
 #[derive(Deserialize)]
+struct GatewayCode {
+    name: String,
+    group: String,
+}
+
+async fn new_gateway_code(State(app): State<App>, headers: HeaderMap, Json(g): Json<GatewayCode>) -> ApiResult {
+    let server = encode(&app.config.public_url);
+    app.change(&headers, |hub, now| {
+        let code = hub.registry.new_gateway_code(&g.name, &g.group, now)?;
+        let link = format!("radlink://gateway?server={server}&code={code}");
+        let note = noted(format!("a join code was made for the gateway {}", g.name.trim()));
+        Ok((vec![note], json!({ "code": code, "link": link })))
+    })
+}
+
+#[derive(Deserialize)]
 struct NewGroup {
     name: String,
 }
@@ -494,12 +560,14 @@ pub fn router(app: App) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
         .route("/v1/join", post(join))
+        .route("/v1/join-gateway", post(join_gateway))
         .route("/v1/connect", get(connect))
         .route("/api/state", get(state))
         .route("/api/events", get(events))
         .route("/api/devices", post(add_device))
         .route("/api/devices/{id}", delete(remove_device))
         .route("/api/devices/{id}/code", post(new_code))
+        .route("/api/gateways/code", post(new_gateway_code))
         .route("/api/groups", post(add_group))
         .route("/api/groups/{id}", delete(remove_group))
         .route("/api/groups/{id}/release", post(release))
@@ -709,6 +777,7 @@ mod tests {
             ("POST", "/api/devices".to_string(), json!({"name": "x", "groups": []})),
             ("POST", format!("/api/devices/{d}/code"), json!({})),
             ("POST", "/api/groups".to_string(), json!({"name": "x"})),
+            ("POST", "/api/gateways/code".to_string(), json!({"name": "Site 1", "group": g})),
             ("PUT", format!("/api/groups/{g}/members/{d}"), member),
             ("DELETE", format!("/api/groups/{g}/members/{d}"), json!({})),
             ("DELETE", format!("/api/devices/{d}"), json!({})),
@@ -748,6 +817,71 @@ mod tests {
         assert_eq!(v["link"], format!("radlink://join?server=https%3A%2F%2Fvoice.example.org&code={code}"));
         let rows = v["qr"].as_array().unwrap();
         assert!(rows.len() >= 21 && rows.iter().all(|r| r.as_str().unwrap().len() == rows.len()));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_joins_with_all_its_radios() {
+        let (d, app) = app("gateway", "http://127.0.0.1:9", false);
+        let (group, phone, _) = device(&app, "Post 3").await;
+        let (s, v) = call(&app, "POST", "/api/gateways/code", ADMIN, json!({"name": "Site 1", "group": group})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let code = v["code"].as_str().unwrap().to_string();
+        assert_eq!(v["link"], format!("radlink://gateway?server=https%3A%2F%2Fvoice.example.org&code={code}"));
+
+        let radios = |n: std::ops::RangeInclusive<u8>| -> Vec<Value> {
+            n.map(|n| json!({"radio": n, "name": format!("Radio {n}")})).collect()
+        };
+        let mut twice = radios(1..=2);
+        twice[1]["radio"] = json!(1);
+        for bad in [json!([]), json!(radios(1..=17)), json!(twice)] {
+            let (s, v) = call(&app, "POST", "/v1/join-gateway", "", json!({"code": code, "radios": bad})).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+        }
+        let (s, v) = call(&app, "POST", "/v1/join", "", json!({"code": code})).await;
+        assert!(s == StatusCode::CONFLICT && v["error"].as_str().unwrap().contains("gateway"), "{v}");
+        let for_phone = call(&app, "POST", &format!("/api/devices/{phone}/code"), ADMIN, json!({})).await.1;
+        let body = json!({"code": for_phone["code"], "radios": radios(1..=1)});
+        let (s, v) = call(&app, "POST", "/v1/join-gateway", "", body).await;
+        assert!(s == StatusCode::CONFLICT && v["error"].as_str().unwrap().contains("phone"), "{v}");
+
+        let body = json!({"code": code, "radios": radios(1..=2)});
+        let (s, v) = call(&app, "POST", "/v1/join-gateway", "", body.clone()).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!((&v["gateway"], v["radios"].as_array().unwrap().len()), (&json!("Site 1"), 2));
+        assert_eq!((&v["radios"][1]["radio"], &v["radios"][1]["device"]), (&json!(2), &json!("Site 1 Radio 2")));
+        let token = v["radios"][1]["token"].as_str().unwrap().to_string();
+        assert_eq!(call(&app, "POST", "/v1/join-gateway", "", body).await.0, StatusCode::FORBIDDEN);
+
+        let state = call(&app, "GET", "/api/state", OPERATOR, Value::Null).await.1;
+        let of: Vec<&Value> = state["devices"].as_array().unwrap().iter().map(|d| &d["gateway"]).collect();
+        assert_eq!(of, [&Value::Null, &json!("Site 1"), &json!("Site 1")]);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        run(app, l, tokio::time::sleep(Duration::from_millis(100))).await.unwrap();
+        let log = std::fs::read_to_string(d.0.join("audit.jsonl")).unwrap();
+        for text in ["a join code was made for the gateway Site 1", "Site 1 joined with a code, 2 radios"] {
+            assert!(log.contains(text), "{text}: {log}");
+        }
+        assert!(!log.contains(&token) && !log.contains(&code));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_joins_again_drops_its_old_connections() {
+        let (_d, app) = app("gateway-again", "http://127.0.0.1:9", false);
+        let (group, _, _) = device(&app, "Post 3").await;
+        let join = async || {
+            let v = call(&app, "POST", "/api/gateways/code", ADMIN, json!({"name": "Site 1", "group": group})).await.1;
+            let body = json!({"code": v["code"], "radios": [{"radio": 1, "name": "VHF"}]});
+            let v = call(&app, "POST", "/v1/join-gateway", "", body).await.1;
+            v["radios"][0]["token"].as_str().unwrap().to_string()
+        };
+        let first = join().await;
+        let addr = start(&app).await;
+        let mut old = connect(addr, &first, "1").await.unwrap();
+        next(&mut old, "welcome").await;
+        let second = join().await;
+        closed(&mut old, 2).await;
+        assert_eq!(connect(addr, &first, "1").await.err(), Some(401));
+        assert!(connect(addr, &second, "1").await.is_ok());
     }
 
     #[tokio::test]
