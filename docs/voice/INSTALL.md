@@ -36,6 +36,10 @@ curl -s https://voice.example.org/readyz     # {"audit":true,"livekit":true}
 
 **A device is lost or stolen:** choose *Remove*. It is out at once, and its token and voice access stop working.
 
+## Connect a gateway
+
+Enter a name for the gateway and the group its radios start in, choose **Connect a gateway**, and paste the link on the dashboard of the gateway. All its radios become devices, see [Radios in voice groups](https://github.com/fneesa/radlink/blob/main/docs/gateway/VOICE.md). The gateway and the voice server need a version that knows this; update the voice server first.
+
 ## People who may administer
 
 Each line of `config/tokens` is `<admin|operator> <name> <hash>`. An operator can look and end a transmission; only an administrator can change devices and groups. The file is read again every two seconds, so removing a line works at once.

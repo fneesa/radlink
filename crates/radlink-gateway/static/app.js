@@ -46,15 +46,25 @@ async function refresh() {
     hb.append(el('div', 'central archive: ' + t + (a.gap ? ' · records are missing' : ''), a.ok ? 'ok' : 'err'));
   }
   hb.append(el('div', 'hardware: ' + (h.hardware_ready ? 'verified and ready' : 'not verified'), 'muted'));
-  voice(d.radios);
+  voice(d);
   slots(d.radios);
   tones(await api('/api/tone'));
   events('incidents', await api('/api/incidents'));
   events('audit', await api('/api/audit'));
 }
-function voice(radios) {
+let joined;
+function voice({ radios, voice: g, capture_enabled }) {
   const members = radios.filter((r) => r.voice);
-  $('voicecard').hidden = !members.length;
+  $('vserver').replaceChildren(el('div', g.server
+    ? 'What the radios receive goes to ' + g.server + (g.gateway ? ', where this gateway is called ' + g.gateway : '') + (g.from_file ? ' (set in gateway.toml)' : '') + '.'
+    : 'The radios are in no voice group.'));
+  if (g.allowed && !g.server) $('vserver').append(el('div', 'Only ' + g.allowed + ' can be joined (set in gateway.toml).'));
+  if (g.problem) $('vserver').append(el('div', g.problem, 'err'));
+  $('vjoin').hidden = g.from_file || !capture_enabled;
+  $('vout').hidden = g.from_file || !g.server;
+  $('vhow').textContent = g.server ? 'Join again, or another voice server' : 'Join a voice group';
+  // Only when it changes: the page is refreshed while somebody types.
+  if (joined !== g.server) { joined = g.server; $('vjoin').open = !g.server; }
   $('voice').replaceChildren(...members.flatMap(({ name, voice: v }) => {
     const t = [name, v.group, v.state, v.speaker && v.speaker + ' is speaking', !v.transmit && 'does not transmit the group'];
     const line = el('div', t.filter(Boolean).join(' · '), ['connected', 'speaking', 'transmitting'].includes(v.state) ? 'ok' : 'err');
@@ -101,7 +111,24 @@ async function act(path, body) {
   const r = await api(path, 'POST', body);
   if (!r.ok) alert((r.data && r.data.error) || ('failed ' + r.status));
   refresh();
+  return r.ok;
 }
+/** Takes a link apart that was pasted into the field for the address. */
+function splitLink() {
+  let link; try { link = new URL($('vaddr').value.trim()); } catch { return; }
+  if (link.protocol !== 'radlink:') return;
+  $('vaddr').value = link.searchParams.get('server') || '';
+  $('vcode').value = link.searchParams.get('code') || '';
+}
+$('vaddr').oninput = splitLink;
+$('vgo').onclick = async () => {
+  const server = $('vaddr').value.trim(), code = $('vcode').value.trim();
+  if (!server || !code) { alert('Paste the link from the voice server, or type its address and the code.'); return; }
+  if (!confirm('From now on, everything that the radios of this gateway receive is sent to\n\n' + server + '\n\nDo you know this server, and may its groups hear these radios?')) return;
+  $('vgo').disabled = true;
+  try { if (await act('/api/voice/join', { server, code })) { $('vaddr').value = $('vcode').value = ''; $('vjoin').open = false; } } finally { $('vgo').disabled = false; }
+};
+$('vleave').onclick = () => { if (confirm('The radios leave their voice groups. To come back, you need a new code. Continue?')) act('/api/voice/leave', {}); };
 const toneBody = () => ({ radio: Number($('tradio').value), tone: $('ttone').value });
 $('tdetect').onclick = () => act('/api/tone/detect', { radio: toneBody().radio });
 $('tselect').onclick = () => act('/api/tone/select', toneBody());

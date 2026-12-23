@@ -35,9 +35,10 @@ capture = false                  # true: open capture streams, show levels, and 
 # format = "json"                     # or "text"
 
 # Make radios members of voice groups, together with phones and PoC radios (docs/gateway/VOICE.md).
-# Each radio joins once: radlink-gateway --join-voice <radio> <code from the voice server>
+# Join on the dashboard with one code; this section is only needed for other settings.
 # [voice]
-# server = "https://voice.example.org"
+# allowed_server = "https://voice.example.org"  # the dashboard can join no other; needed for transmit
+# server = "https://voice.example.org"          # instead: join with --join-voice, not on the dashboard
 # [[voice.radios]]
 # radio = 1
 # transmit = false                    # true: also transmit what the group says; needs [radios.ptt]

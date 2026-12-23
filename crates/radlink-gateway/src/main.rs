@@ -641,6 +641,8 @@ struct AppState {
     archive: archive::Shared,
     /// The radios that are members of a voice group.
     voice: Arc<HashMap<u8, voice::Line>>,
+    /// The voice server that was joined on the dashboard.
+    joined: Arc<voice::Store>,
 }
 
 struct ApiError(StatusCode, String);
@@ -812,6 +814,7 @@ fn status_json(app: &AppState, now: Instant) -> Value {
         "capture_enabled": core.capture,
         "archive": app.config.archive.as_ref().map(|_| lock(&app.archive).json(now)),
         "radios": radios,
+        "voice": voice::status(&app.config, &app.joined),
         "audit_persisted": core.sink.is_some() && core.audit_ok,
         "audio_events": audio_events,
     })
@@ -1103,6 +1106,53 @@ async fn tx_clear_fault(State(app): State<AppState>, headers: HeaderMap, Json(re
 }
 
 #[derive(Deserialize)]
+struct VoiceJoin {
+    server: String,
+    code: String,
+}
+
+/// Makes all radios members of the voice group that the code belongs to. It cannot make a radio
+/// transmit for the group: only `gateway.toml` can.
+async fn voice_join(State(app): State<AppState>, headers: HeaderMap, Json(req): Json<VoiceJoin>) -> ApiResult {
+    let who = authorize(&app, &headers, Action::ManageVoice)?;
+    limit(&app, &who)?;
+    let conflict = |m: String| ApiError(StatusCode::CONFLICT, m);
+    if let Some(why) = voice::not_here(&app.config).or_else(|| voice::no_use(&app.config)) {
+        return Err(conflict(why.into()));
+    }
+    let server: String = req.server.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+    let radios: Vec<(u8, String)> = app.config.radios.iter().map(|r| (r.id, r.name.clone())).collect();
+    let (joined, address) = (app.joined.clone(), server.clone());
+    let result = tokio::task::spawn_blocking(move || joined.join(&address, &req.code, &radios))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    match result {
+        Ok(gateway) => {
+            note(&app, &headers, &who, &format!("joined the voice server {server} as {gateway}"));
+            Ok(Json(json!({ "gateway": gateway })))
+        }
+        Err(e) => {
+            note(&app, &headers, &who, &format!("could not join the voice server {server}: {e}"));
+            Err(conflict(e))
+        }
+    }
+}
+
+async fn voice_leave(State(app): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let who = authorize(&app, &headers, Action::ManageVoice)?;
+    limit(&app, &who)?;
+    let conflict = |m: String| ApiError(StatusCode::CONFLICT, m);
+    if let Some(why) = voice::not_here(&app.config) {
+        return Err(conflict(why.into()));
+    }
+    let joined = app.joined.clone();
+    let result = tokio::task::spawn_blocking(move || joined.leave()).await.unwrap_or_else(|e| Err(e.to_string()));
+    result.map_err(conflict)?;
+    note(&app, &headers, &who, "left the voice server");
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
 struct SimRx {
     radio: u8,
     active: bool,
@@ -1302,6 +1352,8 @@ fn router(app: AppState) -> Router {
         .route("/api/tone/detect", post(tone_detect))
         .route("/api/tone/select", post(tone_select))
         .route("/api/tone/confirm", post(tone_confirm))
+        .route("/api/voice/join", post(voice_join))
+        .route("/api/voice/leave", post(voice_leave))
         .route("/api/sim/rx", post(sim_rx))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard_response))
@@ -1337,13 +1389,15 @@ fn build_auth(cfg: &GatewayConfig) -> Result<Auth, String> {
     Ok(auth)
 }
 
-fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
+/// `joined` is the file for what is joined on the dashboard.
+fn build_state(cfg: GatewayConfig, joined: &Path) -> Result<AppState, String> {
     if let Some(first) = gateway_refusals(&cfg).into_iter().next() {
         return Err(first);
     }
     let auth = build_auth(&cfg)?;
     let mut core = Core::from_config(&cfg)?;
     core.require_audio = true;
+    let only = voice::allowed(&cfg);
     Ok(AppState {
         core: Arc::new(Mutex::new(core)),
         auth: Arc::new(auth),
@@ -1351,6 +1405,7 @@ fn build_state(cfg: GatewayConfig) -> Result<AppState, String> {
         heard: Default::default(),
         archive: Default::default(),
         voice: Default::default(),
+        joined: Arc::new(voice::Store::open(joined, only)),
     })
 }
 
@@ -1559,8 +1614,8 @@ async fn serve(
     })?;
     check_bind(addr, cfg.network.remote_access == RemoteAccess::BehindTlsProxy)?;
     let alerts = cfg.alerts.as_ref().map(|a| alert::Target::load(a, &cfg.gateway_id)).transpose()?;
-    let mut app = build_state(cfg)?;
-    app.voice = Arc::new(voice::start(&app.config, &config_path, &app.core));
+    let mut app = build_state(cfg, &audit_path.with_file_name("voice.json"))?;
+    app.voice = Arc::new(voice::start(&app.config, &config_path, &app.joined, &app.core));
     let core = app.core.clone();
     let meta = SinkMeta { gateway: app.config.gateway_id.clone(), boot: boot_id().into() };
     let file = JsonlFileSink::open(&audit_path, meta, Rotation::default())
@@ -1709,6 +1764,7 @@ mod tests {
             heard: Default::default(),
             archive: Default::default(),
             voice: Default::default(),
+            joined: Arc::new(voice::Store::open(Path::new("no-such-directory/voice.json"), None)),
         }
     }
 

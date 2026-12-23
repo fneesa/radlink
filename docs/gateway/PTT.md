@@ -46,7 +46,7 @@ The gateway can switch the PTT of a radio through a USB serial adapter. Together
 
    On Windows, as administrator: `Stop-Service RadlinkGateway`, then `& "C:\Program Files\RADLINK\radlink-gateway.exe" --test-ptt 1 --data-dir C:\ProgramData\RADLINK`, then `Start-Service RadlinkGateway`.
 
-4. Set `transmit = true` for the radio in `[[voice.radios]]`. The group is now heard on the air whenever somebody in it speaks.
+4. Set `transmit = true` for the radio in `[[voice.radios]]` of `gateway.toml`, and `allowed_server`, see [Settings](VOICE.md#settings), and restart the gateway. The group is now heard on the air whenever somebody in it speaks.
 5. Adjust the output level of the sound card (`alsamixer` on Linux) until the voice is clear and not distorted in another radio. Start low.
 
 | Setting | Meaning |

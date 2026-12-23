@@ -53,7 +53,7 @@ A radio on a gateway can be a [member of a voice group](docs/gateway/VOICE.md), 
 **Voice**
 
 - **One speaks, the others listen.** The server decides who may speak, and a transmission ends after a time limit or a lost connection
-- **Conventional radios in the same groups**, through a gateway, without an extra device for their users
+- **Conventional radios in the same groups**, through a gateway, without an extra device for their users. One code on its dashboard makes all its radios members
 - **PTT button of the handheld**, learned by pressing it, also with the screen off where the device allows it
 - **Joining with a QR code** that works once; a lost device is removed at once
 - **Your own server.** No voice is stored, and the microphone is off unless you speak
@@ -150,6 +150,7 @@ Send `Authorization: Bearer <token>`. With the shared tokens, commands also need
 | `POST /api/tx/request` · `/release` · `/emergency-release` | operator | PTT |
 | `GET /api/tone` · `POST /api/tone/detect` · `/select` · `/confirm` | operator | AutoTone |
 | `POST /api/sim/rx` | operator | Simulate a received signal; the voice group of the radio hears a test tone |
+| `POST /api/voice/join` · `/leave` | admin | Make all radios members of a voice group with one code · end it |
 | `POST /api/tx/clear-fault` | admin | Return a checked radio to service |
 | `GET /api/audit/export` | admin | Export with operator names replaced |
 | `GET /api/config` · `POST /api/config/validate` · `/merge-profile` | admin | Read, check and merge; never applied while running |

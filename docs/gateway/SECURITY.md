@@ -47,7 +47,11 @@ The voice server is a separate program for the open internet, so other rules app
 
 ### Radios in voice groups
 
-If a radio may transmit what its group says (`transmit = true`, off by default), then whoever administers the voice server decides who can make it transmit. The gateway still applies its own rules: interlock, time limit, audit, emergency release. The token of a radio is in `voice-<radio>.token` beside the configuration, readable for the service only; removing the device on the voice server makes it useless. `[voice]` cannot be changed by a proposal from the centre.
+If a radio may transmit what its group says (`transmit = true`, off by default), then whoever administers the voice server decides who can make it transmit. The gateway still applies its own rules: interlock, time limit, audit, emergency release. This can only be allowed in `gateway.toml`, not on the dashboard and not by a proposal from the centre.
+
+Whoever has the token of an administrator can join another voice server on the dashboard, and so **send what the radios receive to a stranger**. Every attempt is in the audit log with the address of the server, the dashboard always shows where the sound goes, and `[voice] allowed_server` in `gateway.toml` makes every other server impossible. Set it if you know your voice server. A radio with `transmit = true` requires it, so that a stolen token cannot give your transmitter to strangers.
+
+The tokens of the radios are in `voice.json` beside the audit log, or in `voice-<radio>.token` beside the configuration if they joined with `--join-voice`, readable for the service only. Removing the devices on the voice server makes them useless.
 
 ## Audit log
 

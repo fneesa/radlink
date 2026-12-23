@@ -20,7 +20,11 @@ button:disabled{opacity:.5}
 <div class="card"><h2>Health</h2><div id="health" class="muted"></div></div>
 <div class="card"><h2>Radio</h2><table><thead><tr><th>ID</th><th>Name</th><th>Band</th><th>Model</th><th>Compatibility</th><th>Audio</th><th>PTT</th><th>Control</th></tr></thead><tbody id="radios"></tbody></table>
  <p><button id="estop">Emergency release all</button></p></div>
-<div class="card" id="voicecard" hidden><h2>Voice group</h2><div id="voice"></div></div>
+<div class="card"><h2>Voice group</h2><div id="vserver" class="muted"></div><div id="voice"></div>
+ <details id="vjoin" hidden><summary id="vhow"></summary>
+  <p>On the voice server, choose <i>Connect a gateway</i> and copy the link. All radios of this gateway become members at once.</p>
+  <p><input id="vaddr" placeholder="Link, or address of the voice server" size="42" autocomplete="off"> <input id="vcode" placeholder="Code" size="11" autocomplete="off"> <button id="vgo">Join (admin)</button></p></details>
+ <p id="vout" hidden><button id="vleave">Leave the voice server (admin)</button></p></div>
 <div class="card"><h2>Sound cards</h2><div id="cards" class="muted">Not looked up yet.</div>
  <p><button id="cardscan">Look for sound cards</button></p>
  <div class="muted">To assign them, run <code>radlink-gateway --setup-audio</code> on the gateway computer. It listens to all inputs and suggests the right one.</div></div>
@@ -35,5 +39,5 @@ button:disabled{opacity:.5}
 <div class="card"><h2>Configuration</h2><div id="cfg" class="muted"></div></div>
 <div class="card"><h2>Incidents</h2><div id="incidents" class="muted"></div></div>
 <div class="card"><h2>Audit</h2><div id="audit" class="muted"></div></div>
-<div class="card muted"><h2>Not implemented yet</h2>Audio playback to a radio, a physical PTT adapter, applying a configuration without a restart.</div>
+<div class="card muted"><h2>Not implemented yet</h2>Applying a configuration without a restart.</div>
 <script src="/app.js"></script></body></html>
