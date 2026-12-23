@@ -53,12 +53,8 @@ class RadioService : Service(), Control.Listener {
         fun start(context: Context) {
             val store = Store(context)
             if (!store.joined || !store.on) return
-            val running = current
-            if (running != null) {
-                // An open screen may add the microphone to a service that runs without it.
-                running.front()
-                return
-            }
+            // Also if it runs: an open screen may add the microphone. And a service that was just
+            // stopped is still there for a moment; Android makes a new one after its end.
             val service = Intent(context, RadioService::class.java)
             try {
                 // Android ends the app if a service started with startForegroundService is stopped

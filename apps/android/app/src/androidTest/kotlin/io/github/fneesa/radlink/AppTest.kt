@@ -32,6 +32,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -429,6 +430,8 @@ class AppTest {
         waitFor("closed microphone") { state() != State.Speaking && recording() == 0 }
         println("RADLINK network loss to closed microphone: ${SystemClock.uptimeMillis() - t} ms")
         waitFor("offline", 20) { state() == State.Offline }
+        // Wi-Fi of the emulator may stay off for good if it is switched on while it still ends.
+        Thread.sleep(1000)
         shell("svc wifi enable")
         shell("svc data enable")
         waitFor("connection", 60) { state() == State.Idle }
@@ -508,6 +511,20 @@ class AppTest {
         assertTrue("heard $heard", heard > 300)
     }
 
+    /** The server ends its side as soon as somebody leaves, so both ends often meet. */
+    @Test
+    fun leaving_while_the_connection_breaks_does_not_crash() {
+        repeat(10) {
+            val http = Breakable()
+            val other = Peer("Dewi $it", http = http)
+            val broken = thread { http.socket!!.cancel() }
+            other.end()
+            broken.join()
+        }
+        // A crash comes a little later, from a thread of WebRTC.
+        Thread.sleep(2000)
+    }
+
     @Test
     fun changing_the_group_again_and_again_always_connects() {
         val id = ready("Post 3")
@@ -567,6 +584,19 @@ class AppTest {
         val used = Process.getElapsedCpuTime() - before
         println("RADLINK idle: $used ms of processor time in 5 s")
         assertTrue("$used ms of processor time in 5 s", used < 2000)
+    }
+
+    @Test
+    fun a_start_right_after_the_end_is_not_lost() {
+        // As after joining again while connected: the old service ends only after this.
+        ready("Post 3")
+        val old = RadioService.current
+        onMain {
+            context.stopService(Intent(context, RadioService::class.java))
+            RadioService.start(context)
+        }
+        waitFor("new service") { RadioService.current != null && RadioService.current !== old }
+        waitFor("connection", 25) { state() == State.Idle }
     }
 
     @Test
