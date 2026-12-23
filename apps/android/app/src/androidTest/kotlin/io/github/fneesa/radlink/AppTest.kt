@@ -32,6 +32,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -429,6 +430,8 @@ class AppTest {
         waitFor("closed microphone") { state() != State.Speaking && recording() == 0 }
         println("RADLINK network loss to closed microphone: ${SystemClock.uptimeMillis() - t} ms")
         waitFor("offline", 20) { state() == State.Offline }
+        // Wi-Fi of the emulator may stay off for good if it is switched on while it still ends.
+        Thread.sleep(1000)
         shell("svc wifi enable")
         shell("svc data enable")
         waitFor("connection", 60) { state() == State.Idle }
@@ -506,6 +509,20 @@ class AppTest {
         waitFor("the holder") { state() == State.Listening("Dewi") && other.talk.state == State.Speaking }
         val heard = loudness()
         assertTrue("heard $heard", heard > 300)
+    }
+
+    /** The server ends its side as soon as somebody leaves, so both ends often meet. */
+    @Test
+    fun leaving_while_the_connection_breaks_does_not_crash() {
+        repeat(10) {
+            val http = Breakable()
+            val other = Peer("Dewi $it", http = http)
+            val broken = thread { http.socket!!.cancel() }
+            other.end()
+            broken.join()
+        }
+        // A crash comes a little later, from a thread of WebRTC.
+        Thread.sleep(2000)
     }
 
     @Test
