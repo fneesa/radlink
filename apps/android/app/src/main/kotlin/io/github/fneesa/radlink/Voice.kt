@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media.AudioAttributesCompat
@@ -32,7 +33,9 @@ import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
 import io.livekit.android.util.flow
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -78,6 +81,7 @@ class Voice(
     private companion object {
         const val JOIN_MS = 15_000L
         const val OPEN_MS = 1_500L
+        const val CLOSE_MS = 10_000L
 
         /** So long after publishing, an offer is more likely lost than slow. */
         const val SEND_MS = 4_000L
@@ -208,8 +212,30 @@ class Voice(
         fun end() {
             events?.cancel()
             room.disconnect()
+            if (!closed()) {
+                // Rather keep the memory than crash.
+                Log.w("RADLINK", "voice: the old connection does not end")
+                return
+            }
             room.release()
             sound.release()
+        }
+
+        /**
+         * Waits until the connection is closed. LiveKit 2.32.0 returns from disconnect() at once if
+         * another of its threads is just closing it, for example because the server was faster.
+         * release() would then free WebRTC under an open connection, which crashes the app.
+         * Only a closed connection has no statistics.
+         */
+        private fun closed(): Boolean {
+            val end = SystemClock.uptimeMillis() + CLOSE_MS
+            while (SystemClock.uptimeMillis() < end) {
+                val answer = ArrayBlockingQueue<Boolean>(1)
+                room.getPublisherRTCStats { answer.offer(it.statsMap.isEmpty()) }
+                if (answer.poll(1, TimeUnit.SECONDS) == true) return true
+                Thread.sleep(20)
+            }
+            return false
         }
     }
 
